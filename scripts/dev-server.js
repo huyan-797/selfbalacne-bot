@@ -1,10 +1,10 @@
-// Minimal zero-dependency static server for BKU Group 2 BalanceBot Simulator
+// Minimal zero-dependency local dev server for BKU Group 2 BalanceBot Workbench
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
 const PORT = Number(process.env.PORT) || 5173;
-const ROOT = __dirname;
+const ROOT = path.resolve(__dirname, '..');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -37,5 +37,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`BKU BalanceBot Lab running at http://127.0.0.1:${PORT}`);
+  console.log(`BKU BalanceBot Workbench running at http://127.0.0.1:${PORT}`);
 });

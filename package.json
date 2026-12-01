@@ -3,6 +3,6 @@
   "version": "2.0.0",
   "description": "BKU Group 2 Self-Balancing Robot Telemetry Workbench & Live KiCad PCB Digital Twin",
   "scripts": {
-    "start": "node server.js"
+    "dev": "node scripts/dev-server.js"
   }
 }
