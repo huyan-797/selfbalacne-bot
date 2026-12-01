@@ -1,0 +1,21 @@
+Category,Designator,Qty,Value / Part Name,Footprint / Package,Description / Role
+PCB - MCU,U1,1,NODEMCU-32S (ESP32),MODULE_NODEMCU-32S,Dual-core 240MHz MCU running 200Hz PID & IMU fusion
+PCB - Connector,J1; J2; J3,3,Terminal Block 1x02 5.08mm,TerminalBlock_Phoenix_MKDS-1.5-2-5.08,3S battery input (J1) + XL4015 IN (J2) + XL4015 OUT 5V (J3)
+PCB - Connector,J6; J7,2,JST-XH 1x06 2.50mm,JST_XH_B6B-XH-A_1x06_P2.50mm_Vertical,Left (J6) & Right (J7) GA25-370 motor power + Hall encoders
+PCB - Connector,J8; J9; J10,3,Pin Header 1x08 2.54mm,PinHeader_1x08_P2.54mm_Vertical,GY-521 IMU header (J8) + TB6612FNG power/outputs (J9) & logic inputs (J10)
+PCB - Diode,D1,1,1N5822,D_DO-201AD_P12.70mm_Horizontal,3A 40V Schottky diode reverse-polarity protection (VMOTOR -> BUCK_IN)
+PCB - Resistor,R1,1,10k Ohm,R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm,Pull resistor on TB6612FNG STBY (IO16)
+PCB - Capacitor,C8,1,470uF / 25V,CP_Radial_D8.0mm_P5.00mm,Bulk electrolytic decoupling capacitor on VMOTOR rail
+PCB - Capacitor,C2,1,470uF / 16V,CP_Radial_D8.0mm_P5.00mm,Bulk electrolytic decoupling capacitor on +5V rail
+PCB - Capacitor,C1; C3,2,100nF / 50V,C_Disc_D5.0mm_W2.5mm_P5.00mm,High-voltage ceramic decoupling capacitors
+PCB - Capacitor,C4; C5; C6; C7,4,100nF,C_Disc_D5.0mm_W2.5mm_P5.00mm,Ceramic bypass/decoupling capacitors for logic & encoders
+PCB - Mechanical,H1; H2; H3; H4,4,M3 Mounting Hole,MountingHole_3.2mm_M3_DIN965_Pad,PCB corner M3 standoff mounting holes (109 x 78 mm board)
+External Module,MOD1,1,TB6612FNG Dual Motor Driver,Breakout 2x8 2.54mm,Plugs into J9 & J10 (1.2A continuous / 3.2A peak per channel)
+External Module,MOD2,1,GY-521 (MPU-6050) 6-Axis IMU,Breakout 1x8 2.54mm,Plugs into J8 (I2C 0x68, AD0=GND)
+External Module,MOD3,1,XL4015 5A Buck Converter,Module (wired to J2 & J3),Steps 3S LiPo (BUCK_IN) down to regulated +5V rail
+Power,BAT1,1,3S LiPo Battery (11.1V - 12.6V),Wired to J1,Main power supply for GA25-370 motors & XL4015
+Mechanical,MOT1; MOT2,2,Motor DC GA25-370 w/ Encoder,GA25-370 (12V),DC geared motors with dual-channel Hall quadrature encoders (3.3V logic)
+Mechanical,WHL1; WHL2,2,68mm OD Rubber Wheel (65mm rim),68mm OD + Hex Hub,Blue-rim rubber tires matched to GA25-370 shafts
+Mechanical,FRM1; FRM2,2,Chassis Plates (Khung & Khung 2),Custom SolidWorks Plate,Lower & upper structural decks (hardware/cad/Khung.SLDPRT & Khung 2.SLDPRT)
+Mechanical,STF1..8,8,M3 40mm Brass Hex Standoffs,M3 x 40mm,Deck spacing columns (hardware/cad/hex_40mm.SLDPRT)
+Mechanical,BRK1; BRK2,2,GA25 Motor Mounting Brackets,REV-41-1492 / L-Bracket,Motor mounting brackets & M3 fasteners

@@ -1,19 +1,35 @@
-# BKU // Group 2 — BalanceBot Telemetry Workbench
+# BKU // Group 2 — BalanceBot Telemetry Workbench & Open Hardware
 
-Interactive Self-Balancing Robot physics simulator & live KiCad PCB digital twin built for **BKU Group 2** (`Group_2.kicad_pcb`, Rev H · `109 × 78 mm`).
+Interactive Self-Balancing Robot physics simulator, live KiCad PCB digital twin, full KiCad hardware design, SolidWorks 3D CAD, and BOM for **BKU Group 2**.
 
-## Hardware Modeled
-- **MCU (`U1`)**: NodeMCU-32S (ESP32)
-- **Motor Driver (`J9`, `J10`)**: TB6612FNG (`PWMA=IO25`, `AIN1=IO26`, `AIN2=IO27`, `STBY=IO16`, `BIN1=IO14`, `BIN2=IO13`, `PWMB=IO33`)
-- **IMU (`J8`)**: GY-521 / MPU-6050 (`SDA=IO21`, `SCL=IO22`, I2C `0x68`)
-- **Motors & Encoders (`J6`, `J7`)**: 2× GA25-370 (68 mm wheel OD), Hall Quadrature (`L: IO18/19`, `R: IO23/17`)
-- **Power Stage**: 3S LiPo (`J1`) → `D1 1N5822` → `XL4015` (`+5V`) → `+3V3`
+- **Live Web Simulator**: https://selfbalacne-bot.vercel.app/
+- **Bill of Materials**: [`hardware/BOM.md`](hardware/BOM.md) | [`hardware/BOM.csv`](hardware/BOM.csv)
+- **KiCad PCB & Schematic (Rev H · 109 × 78 mm)**: [`hardware/pcb/`](hardware/pcb/)
+- **SolidWorks Assembly & STEP Models**: [`hardware/cad/`](hardware/cad/)
 
-## Local Run
-```bash
-node server.js
-# Open http://127.0.0.1:5173
+## Repository Structure
+```text
+├── index.html              # 100vh Telemetry Workbench UI
+├── styles.css              # Obsidian / Signal-Orange Industrial Design System
+├── js/
+│   ├── physics.js          # 500Hz RK4 nonlinear inverted pendulum + 200Hz Cascaded PID
+│   ├── robot-canvas.js     # CAD-shaded 2D robot viewport & gimbal pitch HUD
+│   ├── pcb-viewer.js       # Live Matte-Black ENIG / Emerald FR4 Group_2 PCB Twin
+│   ├── pcb-data.js         # Extracted KiCad traces (244), vias (38), footprints (23)
+│   ├── telemetry.js        # 60 FPS Dual-Channel Phosphor Oscilloscope
+│   ├── firmware-export.js  # ESP32 Arduino (.ino) generator matching PCB GPIO pinout
+│   └── app.js              # Workbench controller & 4-stage Auto-Test qualification suite
+├── hardware/
+│   ├── BOM.md              # Formatted Electronics & Mechanical BOM + GPIO Pinout
+│   ├── BOM.csv             # Spreadsheet-ready BOM
+│   ├── pcb/                # Group_2.kicad_pcb, .kicad_sch, .kicad_pro, .kicad_prl
+│   └── cad/                # SolidWorks (.SLDASM, .SLDPRT) & STEP files
+└── scripts/
+    └── dev-server.js       # Zero-dependency local dev server
 ```
 
-## Deploy (GitHub + Vercel)
-Static ES-module web app — zero build step required. Push to GitHub and import into Vercel (`vercel.json` included).
+## Run Locally
+```bash
+npm run dev
+# Open http://127.0.0.1:5173
+```
