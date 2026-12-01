@@ -23,12 +23,15 @@
         </div>
         <div class="brand-meta">
           <h1 class="brand-name">BKU / GROUP-02</h1>
-          <span class="brand-sep">/</span>
-          <span class="brand-rev mono">PCB REV-H · 109×78MM</span>
           <span id="statusBadge" class="status-badge ok">
             <span class="status-dot"></span>
             <span id="statusText">BALANCED</span>
           </span>
+          <div class="mode-switch" role="tablist" aria-label="Chuyển đổi giữa Mô phỏng, Mục Test và Mục Run">
+            <button class="mode-switch-btn active" data-view="sim" role="tab" aria-selected="true" type="button">SIMULATOR</button>
+            <button class="mode-switch-btn" data-view="test" role="tab" aria-selected="false" type="button">MỤC TEST</button>
+            <button class="mode-switch-btn" data-view="run" role="tab" aria-selected="false" type="button">MỤC RUN</button>
+          </div>
         </div>
       </div>
 
@@ -380,6 +383,130 @@
           </section>
         </aside>
       </main>
+
+      <!-- MỤC TEST VIEW: Hardware Bring-up & Code Studio -->
+      <section id="testView" class="studio-view" aria-label="Mục Test phần cứng từng bước và code Arduino ESP32">
+        <div class="studio-sidebar">
+          <div class="studio-step-bar" role="tablist" aria-label="Chọn bài test phần cứng">
+            <button class="step-card-btn active" data-sketch="test-mpu" type="button">
+              <span class="st-num">TEST 01</span>
+              <span class="st-name">Angle MPU</span>
+            </button>
+            <button class="step-card-btn" data-sketch="test-motor" type="button">
+              <span class="st-num">TEST 02</span>
+              <span class="st-name">Motor TB6612</span>
+            </button>
+            <button class="step-card-btn" data-sketch="test-encoder" type="button">
+              <span class="st-num">TEST 03</span>
+              <span class="st-name">Encoder Hall</span>
+            </button>
+          </div>
+
+          <div class="studio-doc-scroll">
+            <div>
+              <h2 id="testDocTitle" class="doc-title">Test Cảm Biến Góc GY-521 (MPU-6050)</h2>
+              <p id="testDocSub" class="doc-sub">I2C Scanner 0x68 · Hiệu chuẩn Gyro Bias · Lọc Complementary 200Hz</p>
+            </div>
+
+            <div class="doc-section">
+              <h3>CHÂN KẾT NỐI LIÊN QUAN (GROUP_2.KICAD_PCB)</h3>
+              <table class="pin-table">
+                <thead><tr><th>SIGNAL</th><th>ESP32</th><th>HEADER</th></tr></thead>
+                <tbody id="testPinTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="doc-section">
+              <h3>GIẢI THÍCH CODE &amp; NGUYÊN LÝ</h3>
+              <div id="testDocExplain"></div>
+            </div>
+
+            <div class="doc-section">
+              <h3>CHECKLIST KIỂM TRA THỰC TẾ</h3>
+              <ul id="testDocChecklist" class="checklist"></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-code-pane">
+          <div class="studio-code-bar">
+            <span id="testCodePath" class="pane-title">code/01_test_mpu_angle/01_test_mpu_angle.ino</span>
+            <div style="display:flex;gap:6px;">
+              <button id="btnCopyTestCode" class="btn solid-white xs" type="button">Copy Code</button>
+              <button id="btnDownloadTestCode" class="btn xs" type="button">Download .ino</button>
+            </div>
+          </div>
+          <div class="studio-code-scroll">
+            <pre id="testCodePreview" class="code-block"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- MỤC RUN VIEW: Production Cascaded PID Firmware Studio -->
+      <section id="runView" class="studio-view" aria-label="Mục Run firmware chạy chính thức xe tự cân bằng">
+        <div class="studio-sidebar">
+          <div class="pane-bar" style="height:38px;">
+            <span class="pane-title">RUN 04 · PRODUCTION FIRMWARE (CASCADED PID 200HZ)</span>
+          </div>
+          <div class="studio-doc-scroll">
+            <div>
+              <h2 class="doc-title">Firmware Chạy Chính Thức (ESP32)</h2>
+              <p class="doc-sub">Tự động đồng bộ thông số PID bạn vừa tune bên Simulator · Không cần thư viện ngoài (chỉ dùng Wire.h).</p>
+            </div>
+
+            <div class="doc-section">
+              <h3>THÔNG SỐ ĐANG ĐỒNG BỘ TỪ SIMULATOR</h3>
+              <div class="pid-sync-grid">
+                <div class="pid-sync-cell"><span>KP ANGLE</span><strong id="runSyncKp">34.00</strong></div>
+                <div class="pid-sync-cell"><span>KI ANGLE</span><strong id="runSyncKi">45.00</strong></div>
+                <div class="pid-sync-cell"><span>KD ANGLE</span><strong id="runSyncKd">2.10</strong></div>
+                <div class="pid-sync-cell"><span>KV_P ENC</span><strong id="runSyncKvp">4.50</strong></div>
+                <div class="pid-sync-cell"><span>TRIM (°)</span><strong id="runSyncTrim">0.00°</strong></div>
+                <div class="pid-sync-cell"><span>LOOP</span><strong>200 Hz</strong></div>
+              </div>
+            </div>
+
+            <div class="doc-section">
+              <h3>KIẾN TRÚC ĐIỀU KHIỂN &amp; AN TOÀN</h3>
+              <div class="doc-item">
+                <strong>1. PID 2 vòng nối tầng (Cascaded PID)</strong>
+                <p>Vòng ngoài đọc tốc độ trung bình từ 2 Encoder Hall (J6/J7) tính góc nghiêng mục tiêu (±10°) giúp xe đứng im không trôi; vòng trong dùng góc lọc Complementary (α=0.98) xuất PWM bù vùng chết cho TB6612FNG.</p>
+              </div>
+              <div class="doc-item">
+                <strong>2. Bảo vệ ngắt khẩn cấp (Fall Cutoff &gt; 45°)</strong>
+                <p>Khi xe ngã vượt 45°, ESP32 tự kéo STBY (IO16) xuống LOW, xóa tích phân chống giật bánh; khi dựng xe thẳng lại dưới 8° tự kích hoạt lại.</p>
+              </div>
+            </div>
+
+            <div class="doc-section">
+              <h3>LỆNH TUNE PID NÓNG QUA USB SERIAL (115200 BAUD)</h3>
+              <div class="cmd-grid">
+                <div class="cmd-chip"><code>P34.0</code>Đổi Kp góc</div>
+                <div class="cmd-chip"><code>I45.0</code>Đổi Ki góc</div>
+                <div class="cmd-chip"><code>D2.1</code>Đổi Kd góc</div>
+                <div class="cmd-chip"><code>V4.5</code>Đổi Kv_p Encoder</div>
+                <div class="cmd-chip"><code>T-0.5</code>Chỉnh góc Trim</div>
+                <div class="cmd-chip"><code>F0.25</code>Chạy tiến 0.25 m/s</div>
+                <div class="cmd-chip"><code>S</code>Dừng giữ thăng bằng</div>
+                <div class="cmd-chip"><code>?</code>Xem thông số hiện tại</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-code-pane">
+          <div class="studio-code-bar">
+            <span class="pane-title">code/04_run_balance_bot/04_run_balance_bot.ino</span>
+            <div style="display:flex;gap:6px;">
+              <button id="btnCopyRunCode" class="btn solid-white xs" type="button">Copy Code</button>
+              <button id="btnDownloadRunCode" class="btn xs" type="button">Download .ino</button>
+            </div>
+          </div>
+          <div class="studio-code-scroll">
+            <pre id="runCodePreview" class="code-block"></pre>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 

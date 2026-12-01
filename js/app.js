@@ -3,6 +3,7 @@ import { RobotCanvasRenderer } from './robot-canvas.js';
 import { PcbTwinRenderer } from './pcb-viewer.js';
 import { TelemetryScope } from './telemetry.js';
 import { generateEsp32Firmware } from './firmware-export.js';
+import { TEST_SKETCHES, generateRunFirmware } from './firmware-library.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -124,6 +125,7 @@ document.querySelectorAll('[data-filter]').forEach((btn) => {
 // --- Layout Rail & PCB Theme Toggle ---
 document.querySelectorAll('[data-layout]').forEach((btn) => {
   btn.addEventListener('click', () => {
+    setActiveView('sim');
     document.querySelectorAll('[data-layout]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     const grid = $('splitGrid');
@@ -377,11 +379,104 @@ $('btnAutoTest').addEventListener('click', () => {
   else startAutoTest();
 });
 
+// --- Workspace View Switcher (SIMULATOR / MỤC TEST / MỤC RUN) ---
+let activeView = 'sim';
+let activeTestSketch = TEST_SKETCHES[0];
+
+function renderTestSketch(sketch) {
+  activeTestSketch = sketch;
+  $('testDocTitle').textContent = sketch.title;
+  $('testDocSub').textContent = sketch.subtitle;
+  $('testCodePath').textContent = sketch.repoPath;
+  $('testCodePreview').textContent = sketch.code;
+
+  $('testPinTableBody').innerHTML = sketch.pins
+    .map((p) => `<tr><td>${p.sig}</td><td>${p.gpio}</td><td>${p.hdr}</td></tr>`)
+    .join('');
+
+  $('testDocExplain').innerHTML = sketch.explanation
+    .map((e) => `<div class="doc-item"><strong>${e.heading}</strong><p>${e.body}</p></div>`)
+    .join('');
+
+  $('testDocChecklist').innerHTML = sketch.checklist
+    .map((item, idx) => `<li><input type="checkbox" id="chk_${sketch.id}_${idx}" /><label for="chk_${sketch.id}_${idx}">${item}</label></li>`)
+    .join('');
+}
+
+function refreshRunView() {
+  const p = sim.params;
+  $('runSyncKp').textContent = p.kp.toFixed(2);
+  $('runSyncKi').textContent = p.ki.toFixed(2);
+  $('runSyncKd').textContent = p.kd.toFixed(2);
+  $('runSyncKvp').textContent = p.kvp.toFixed(2);
+  $('runSyncTrim').textContent = `${p.setpointTrimDeg.toFixed(2)}°`;
+  $('runCodePreview').textContent = generateRunFirmware(p);
+}
+
+function setActiveView(view) {
+  activeView = view;
+  document.querySelectorAll('.mode-switch-btn').forEach((b) => {
+    const isAct = b.dataset.view === view;
+    b.classList.toggle('active', isAct);
+    b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+  });
+  $('splitGrid').classList.toggle('hidden', view !== 'sim');
+  $('testView').classList.toggle('active', view === 'test');
+  $('runView').classList.toggle('active', view === 'run');
+  if (view === 'run') refreshRunView();
+}
+
+document.querySelectorAll('.mode-switch-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setActiveView(btn.dataset.view));
+});
+
+document.querySelectorAll('.step-card-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.step-card-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const found = TEST_SKETCHES.find((s) => s.id === btn.dataset.sketch);
+    if (found) renderTestSketch(found);
+  });
+});
+
+function downloadTextFile(filename, content) {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+$('btnCopyTestCode').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('testCodePreview').textContent);
+    $('btnCopyTestCode').textContent = 'Copied!';
+    setTimeout(() => ($('btnCopyTestCode').textContent = 'Copy Code'), 1500);
+  } catch {}
+});
+$('btnDownloadTestCode').addEventListener('click', () => {
+  downloadTextFile(activeTestSketch.filename, $('testCodePreview').textContent);
+});
+
+$('btnCopyRunCode').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('runCodePreview').textContent);
+    $('btnCopyRunCode').textContent = 'Copied!';
+    setTimeout(() => ($('btnCopyRunCode').textContent = 'Copy Code'), 1500);
+  } catch {}
+});
+$('btnDownloadRunCode').addEventListener('click', () => {
+  downloadTextFile('04_run_balance_bot.ino', $('runCodePreview').textContent);
+});
+
+renderTestSketch(TEST_SKETCHES[0]);
+refreshRunView();
+
 // --- ESP32 Firmware Export Modal ---
 const modal = $('codeModal');
 $('btnExportCode').addEventListener('click', () => {
-  $('codePreview').textContent = generateEsp32Firmware(sim.params);
-  modal.classList.add('open');
+  setActiveView('run');
 });
 $('btnCloseModal').addEventListener('click', () => modal.classList.remove('open'));
 modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
@@ -466,8 +561,10 @@ function tick(now) {
     stepAutoTest(dt, tel);
   }
 
-  robotRenderer.render(tel);
-  pcbRenderer.render(tel);
+  if (activeView === 'sim') {
+    robotRenderer.render(tel);
+    pcbRenderer.render(tel);
+  }
 
   if (!paused) {
     scopeAngle.push({
@@ -480,8 +577,10 @@ function tick(now) {
       velScaled: tel.v * 100,
     });
   }
-  scopeAngle.render();
-  scopePwm.render();
+  if (activeView === 'sim') {
+    scopeAngle.render();
+    scopePwm.render();
+  }
 
   uiAccum += dt;
   if (uiAccum >= 0.05) {

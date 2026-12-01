@@ -216,9 +216,9 @@ html, body {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 13px;
+  padding: 0 11px;
   border-right: 1px solid var(--border);
-  min-width: 88px;
+  white-space: nowrap;
 }
 
 .hud-cell:last-child {
@@ -247,6 +247,43 @@ html, body {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* Primary Workspace Mode Switcher (SIMULATOR / TEST / RUN) */
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--bg-void);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  gap: 2px;
+  margin-left: 8px;
+}
+
+.mode-switch-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: all var(--ease);
+  white-space: nowrap;
+}
+
+.mode-switch-btn:hover {
+  color: var(--text-primary);
+}
+
+.mode-switch-btn.active {
+  background: var(--accent);
+  color: #FFFFFF;
 }
 
 /* --- BUTTONS (Crisp Monochrome + Signal Orange) --- */
@@ -1173,6 +1210,245 @@ input[type="range"].precision-slider::-moz-range-thumb {
 }
 
 /* ==========================================================================
+   FIRMWARE STUDIO VIEWS (MỤC TEST & MỤC RUN)
+   ========================================================================== */
+.studio-view {
+  display: none;
+  grid-template-columns: 440px minmax(0, 1fr);
+  min-height: 0;
+  height: 100%;
+  background: var(--bg-panel);
+}
+
+.studio-view.active {
+  display: grid;
+}
+
+.split-grid.hidden {
+  display: none;
+}
+
+.studio-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.studio-step-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-void);
+}
+
+.step-card-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--ease);
+}
+
+.step-card-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.step-card-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.step-card-btn .st-num {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.step-card-btn .st-name {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.studio-doc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.doc-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.doc-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.doc-section {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.doc-section h3 {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.doc-item {
+  margin-bottom: 10px;
+}
+
+.doc-item strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.doc-item p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.checklist input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--ok);
+  cursor: pointer;
+}
+
+.checklist li:has(input:checked) {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--ok-soft);
+  color: var(--text-primary);
+}
+
+.studio-code-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-void);
+}
+
+.studio-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 38px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  flex-shrink: 0;
+}
+
+.studio-code-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px;
+}
+
+.pid-sync-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.pid-sync-cell {
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.pid-sync-cell span {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.pid-sync-cell strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.cmd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.cmd-chip {
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.cmd-chip code {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+/* ==========================================================================
    RESPONSIVE FALLBACKS (< 1120px)
    ========================================================================== */
 @media (max-width: 1180px) {
@@ -1199,6 +1475,17 @@ input[type="range"].precision-slider::-moz-range-thumb {
   .split-grid {
     grid-template-columns: 1fr !important;
     height: auto;
+  }
+  .studio-view.active {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .studio-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .studio-code-scroll {
+    max-height: 520px;
   }
   .stage-col {
     grid-template-rows: 420px auto;

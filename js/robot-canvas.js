@@ -71,6 +71,7 @@ export class RobotCanvasRenderer {
 
   render(tel) {
     const { dpr, w, h } = this.resize();
+    if (w < 40 || h < 40) return;
     const ctx = this.ctx;
     ctx.save();
     ctx.scale(dpr, dpr);
