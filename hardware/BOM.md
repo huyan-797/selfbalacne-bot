@@ -33,12 +33,12 @@ Extracted from [`Group_2.kicad_pcb`](pcb/Group_2.kicad_pcb) / [`Group_2.kicad_sc
 
 | Item | Qty | CAD File | Specification |
 |---|---:|---|---|
-| DC Geared Motor w/ Encoder | 2 | `Motor DC GA25-370.STEP`, `GA25.SLDPRT` | GA25-370 12V + 3.3V Hall quadrature encoder |
+| DC Geared Motor w/ Encoder | 2 | `Motor DC GA25-370.step`, `GA25.SLDPRT` | GA25-370 12V + 3.3V Hall quadrature encoder |
 | Wheel & Tire Assembly | 2 | `65mm蓝色轮胎总装-实际外径68mm.STEP` | 68 mm outer diameter blue-rim rubber wheel |
 | Chassis Plates | 2 | `Khung.SLDPRT`, `Khung 2.SLDPRT` | 2-tier main frame plates |
-| Brass Hex Standoffs | 8 | `hex_40mm.SLDPRT` | M3 × 40 mm hex standoffs |
-| Full Assembly | 1 | `assem.SLDASM` | Complete SolidWorks robot assembly |
-| Support Models | 3 | `pcb.SLDPRT`, `giamap.SLDPRT`, `REV-41-1492.STEP` | PCB, XL4015 buck converter, bracket models |
+| Brass Hex Standoffs | 8 | *(Standard M3 × 40 mm)* | M3 × 40 mm hex standoffs |
+| Full Assembly | 1 | `assem.SLDASM` | Complete SolidWorks robot assembly (updated `khung.new`) |
+| Support Models | 3 | `pcb.SLDPRT`, `giamap.SLDPRT`, `REV-41-1492.step` | PCB, XL4015 buck converter, bracket models |
 
 ## 4. ESP32 (`U1`) GPIO Pinout Summary
 
