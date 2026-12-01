@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BKU // GROUP-02 — BalanceBot Telemetry Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP INSTRUMENTATION BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square">
+            <circle cx="12" cy="18" r="3.5"></circle>
+            <path d="M12 14.5V4"></path>
+            <path d="M7.5 7.5h9"></path>
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <h1 class="brand-name">BKU / GROUP-02</h1>
+          <span class="brand-sep">/</span>
+          <span class="brand-rev mono">PCB REV-H · 109×78MM</span>
+          <span id="statusBadge" class="status-badge ok">
+            <span class="status-dot"></span>
+            <span id="statusText">BALANCED</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Inline Flight Telemetry Ribbon -->
+      <div class="hud-ticker" aria-label="Thông số Telemetry thời gian thực">
+        <div class="hud-cell">
+          <span class="hud-k">PITCH</span>
+          <span id="kpiPitch" class="hud-v mono">+0.00°</span>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-k">GYRO</span>
+          <span id="kpiOmega" class="hud-v mono">0.0°/s</span>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-k">SPEED</span>
+          <span id="kpiVel" class="hud-v mono">0.00 m/s</span>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-k">PWM A/B</span>
+          <span id="kpiPwm" class="hud-v mono">0%</span>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-k">CURRENT</span>
+          <span id="kpiCurrent" class="hud-v mono">0.14 A</span>
+        </div>
+        <div class="hud-cell">
+          <span class="hud-k">3S LIPO</span>
+          <span id="kpiVolt" class="hud-v mono">11.80 V</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnAutoTest" class="btn accent" type="button" title="Chạy chuỗi bài kiểm tra 4 giai đoạn tự động">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span id="autoTestLabel">Auto-Test</span>
+        </button>
+        <button id="btnPause" class="btn" type="button" aria-label="Tạm dừng hoặc chạy tiếp">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+          <span id="pauseLabel">Pause</span>
+        </button>
+        <button id="btnReset" class="btn" type="button" title="Đặt lại mô phỏng (Phím R)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path></svg>
+          Reset
+        </button>
+        <button id="btnExportCode" class="btn solid-white" type="button">
+          Export .INO
+        </button>
+      </div>
+    </header>
+
+    <!-- WORKBENCH BODY -->
+    <div class="workbench-body">
+      <!-- Slim Left Mode Rail -->
+      <nav class="mode-rail" aria-label="Chế độ hiển thị không gian làm việc">
+        <div class="rail-group">
+          <button class="rail-btn active" data-layout="split" title="Chế độ Workbench đầy đủ" aria-label="Chế độ Workbench đầy đủ">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="14" y1="3" x2="14" y2="21"></line><line x1="3" y1="14" x2="14" y2="14"></line></svg>
+          </button>
+          <button class="rail-btn" data-layout="physics" title="Phóng to khung mô phỏng vật lý" aria-label="Phóng to khung mô phỏng vật lý">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+          </button>
+          <button class="rail-btn" data-layout="pcb" title="Phóng to bản sao mạch PCB Group 2" aria-label="Phóng to bản sao mạch PCB Group 2">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"></path></svg>
+          </button>
+        </div>
+
+        <div class="rail-group">
+          <button id="btnPcbTheme" class="rail-btn" title="Đổi màu lớp phủ PCB (Matte Black ENIG / Emerald FR4)" aria-label="Đổi màu lớp phủ PCB">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path></svg>
+          </button>
+        </div>
+      </nav>
+
+      <!-- MAIN SPLIT GRID -->
+      <main id="splitGrid" class="split-grid">
+        <!-- LEFT COLUMN: CAD STAGE + OSCILLOSCOPES -->
+        <div class="stage-col">
+          <!-- Precision CAD Physics Stage -->
+          <section class="stage-pane" aria-label="Không gian mô phỏng động lực học 2 bánh">
+            <canvas id="robotCanvas" aria-label="Mô hình xe cân bằng 2 bánh động lực học"></canvas>
+
+            <!-- Minimal Architectural Top-Left Readout -->
+            <div class="stage-hud-tl">
+              <span class="stage-tag">RK4 500HZ // PID 200HZ // GA25-370 · 68MM</span>
+              <div id="stagePitchBig" class="stage-pitch-big">+0.00°</div>
+              <div class="stage-sub-metrics">
+                <span id="stageEst">IMU: +0.00°</span>
+                <span id="stageEnc">ENC: 0 t/s</span>
+                <span id="stageUptime">UP: 0.0s</span>
+              </div>
+            </div>
+
+            <!-- Auto-Test Qualification Overlay -->
+            <div id="autoTestPanel" class="autotest-panel" aria-live="polite">
+              <div class="autotest-head">
+                <span>QUALIFICATION SUITE</span>
+                <span id="atStatus" style="color: var(--accent)">RUNNING</span>
+              </div>
+              <div id="atStageText" class="autotest-stage-text">Stage 1/4: Thả nghiêng 15°...</div>
+              <div class="autotest-progress"><div id="atBar" class="autotest-progress-fill"></div></div>
+              <div class="autotest-metrics">
+                <div class="at-m"><span>PEAK TILT</span><strong id="atPeak">0.0°</strong></div>
+                <div class="at-m"><span>STEADY ERR</span><strong id="atErr">0.00°</strong></div>
+                <div class="at-m"><span>PEAK CURRENT</span><strong id="atCurr">0.00 A</strong></div>
+                <div class="at-m"><span>VERDICT</span><strong id="atVerdict">—</strong></div>
+              </div>
+            </div>
+
+            <!-- Floating Glass Viewport Dock -->
+            <div class="viewport-dock" role="toolbar" aria-label="Tương tác ngoại lực và điều khiển xe">
+              <button id="btnPushLeft" class="dock-btn impulse" type="button" title="Tác động lực đẩy sang trái">−4.5N</button>
+              <button id="btnPushRight" class="dock-btn impulse" type="button" title="Tác động lực đẩy sang phải">+4.5N</button>
+              <button id="btnKickHard" class="dock-btn impulse" type="button" title="Tác động va chạm mạnh">+8.0N</button>
+              <button id="btnDrop18" class="dock-btn impulse" type="button" title="Thả xe từ góc nghiêng 18 độ">18° DROP</button>
+
+              <span class="dock-divider" aria-hidden="true"></span>
+
+              <button id="btnDriveLeft" class="dock-btn" type="button" title="Chạy lùi (Phím A / ←)">← A</button>
+              <button id="btnDriveStop" class="dock-btn active" type="button" title="Giữ vị trí (Space)">HOLD</button>
+              <button id="btnDriveRight" class="dock-btn" type="button" title="Chạy tiến (Phím D / →)">D →</button>
+
+              <span class="dock-divider" aria-hidden="true"></span>
+
+              <button id="btnToggleVectors" class="dock-btn active" type="button" title="Ẩn/hiện HUD góc và vector lực">HUD</button>
+            </div>
+          </section>
+
+          <!-- Dual Signal Analyzer (Oscilloscope) -->
+          <section class="scope-strip" aria-label="Phân tích tín hiệu Oscilloscope thời gian thực">
+            <div class="scope-pane">
+              <div class="pane-bar">
+                <span class="pane-title">CH1 · ATTITUDE (°)</span>
+                <div class="pane-legend">
+                  <span class="leg"><i style="background:#F4F4F5"></i>TRUE</span>
+                  <span class="leg"><i style="background:#FF4F17"></i>IMU</span>
+                  <span class="leg"><i style="background:#71717A"></i>REF</span>
+                </div>
+              </div>
+              <div class="scope-canvas-box">
+                <canvas id="scopeAngle"></canvas>
+              </div>
+            </div>
+
+            <div class="scope-pane">
+              <div class="pane-bar">
+                <span class="pane-title">CH2 · DRIVE PWM (%) &amp; VELOCITY</span>
+                <div class="pane-legend">
+                  <span class="leg"><i style="background:#10B981"></i>PWM</span>
+                  <span class="leg"><i style="background:#60A5FA"></i>VEL</span>
+                  <button id="btnClearCharts" class="btn ghost xs mono" type="button" style="height:20px;padding:0 5px;">CLR</button>
+                </div>
+              </div>
+              <div class="scope-canvas-box">
+                <canvas id="scopePwm"></canvas>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT INSPECTOR DOCK -->
+        <aside class="inspector-col" aria-label="Bản sao PCB và bảng điều khiển kỹ thuật">
+          <!-- Top: Live Group_2.kicad_pcb Digital Twin -->
+          <section class="pcb-pane">
+            <div class="pane-bar">
+              <span class="pane-title">HARDWARE TWIN · GROUP_2.KICAD_PCB</span>
+              <div style="display:flex;gap:4px;">
+                <button id="btnLayerTop" class="btn xs active mono" type="button">F.Cu</button>
+                <button id="btnLayerBot" class="btn xs active mono" type="button">B.Cu</button>
+              </div>
+            </div>
+
+            <div class="pcb-stage">
+              <canvas id="pcbCanvas" aria-label="Sơ đồ mạch in Group 2 hiển thị tín hiệu trực tiếp"></canvas>
+            </div>
+
+            <div class="pcb-footer">
+              <div class="net-bar" role="group" aria-label="Lọc đường đồng trên PCB">
+                <button class="net-chip active" data-net="">ALL</button>
+                <button class="net-chip" data-net="VMOTOR">VMOTOR</button>
+                <button class="net-chip" data-net="PWMA">PWMA</button>
+                <button class="net-chip" data-net="PWMB">PWMB</button>
+                <button class="net-chip" data-net="STBY">STBY</button>
+                <button class="net-chip" data-net="I2C_SDA">I2C_SDA</button>
+                <button class="net-chip" data-net="ENC_L_A">ENC_L</button>
+                <button class="net-chip" data-net="ENC_R_A">ENC_R</button>
+              </div>
+
+              <div class="pcb-info-row">
+                <div style="min-width:0;">
+                  <div id="inspectorTitle" class="pcb-insp-title">CLICK LINH KIỆN TRÊN PCB ĐỂ SOI CHÂN</div>
+                  <div id="inspectorDesc" class="pcb-insp-desc">244 traces · 38 vias · 23 footprints · ESP32-32S + TB6612FNG + GY-521</div>
+                </div>
+                <span id="pcbMaskLabel" class="mono" style="font-size:9.5px;color:var(--text-muted);flex-shrink:0;">ENIG BLACK</span>
+              </div>
+
+              <div class="rails-strip">
+                <div class="rail-cell"><span>VMOTOR</span><span id="railVmot">11.80V</span></div>
+                <div class="rail-cell"><span>BUCK_IN</span><span id="railBuck">11.38V</span></div>
+                <div class="rail-cell"><span>+5V RAIL</span><span id="rail5v">5.01V</span></div>
+                <div class="rail-cell"><span>+3V3</span><span id="rail33v">3.30V</span></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Bottom: Tactile Control Deck -->
+          <section class="deck-pane">
+            <div class="seg-tabs" role="tablist">
+              <button class="seg-tab active" role="tab" aria-selected="true" data-tab="tabPid">PID &amp; IMU</button>
+              <button class="seg-tab" role="tab" aria-selected="false" data-tab="tabMech">CƠ KHÍ &amp; PIN</button>
+              <button class="seg-tab" role="tab" aria-selected="false" data-tab="tabFaults">LỖI &amp; PINOUT</button>
+            </div>
+
+            <div class="deck-scroll">
+              <!-- TAB 1: PID & IMU -->
+              <div id="tabPid" class="tab-panel active" role="tabpanel">
+                <div class="group-block">
+                  <p class="group-head">BỘ THÔNG SỐ MẪU (PRESETS)</p>
+                  <div class="preset-grid" role="group" aria-label="Chọn bộ thông số PID mẫu">
+                    <button class="seg-pill active" data-preset="balanced" type="button">Optimal</button>
+                    <button class="seg-pill" data-preset="agile" type="button">Agile</button>
+                    <button class="seg-pill" data-preset="oscillating" type="button">Oscill</button>
+                    <button class="seg-pill" data-preset="sluggish" type="button">Weak</button>
+                    <button class="seg-pill" data-preset="raw_no_d" type="button">P-Only</button>
+                  </div>
+                </div>
+
+                <div class="group-block">
+                  <p class="group-head">VÒNG TRONG — ANGLE PID</p>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slKp">Kp (Độ cứng cân bằng)</label><span id="valKp" class="param-val">34.0</span></div>
+                    <input id="slKp" class="precision-slider" type="range" min="0" max="80" step="0.5" value="34.0" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slKi">Ki (Triệt tiêu sai số tĩnh)</label><span id="valKi" class="param-val">45.0</span></div>
+                    <input id="slKi" class="precision-slider" type="range" min="0" max="120" step="1" value="45.0" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slKd">Kd (Giảm chấn dao động)</label><span id="valKd" class="param-val">2.10</span></div>
+                    <input id="slKd" class="precision-slider" type="range" min="0" max="6" step="0.05" value="2.10" />
+                  </div>
+                </div>
+
+                <div class="group-block">
+                  <p class="group-head">VÒNG NGOÀI (ENCODER) &amp; BỘ LỌC GY-521</p>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slKvp">Kv_p (Giữ vị trí / tốc độ)</label><span id="valKvp" class="param-val">4.5</span></div>
+                    <input id="slKvp" class="precision-slider" type="range" min="0" max="12" step="0.1" value="4.5" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slTrim">Mechanical Trim (°)</label><span id="valTrim" class="param-val">0.0°</span></div>
+                    <input id="slTrim" class="precision-slider" type="range" min="-5" max="5" step="0.1" value="0.0" />
+                  </div>
+                  <div class="filter-grid" role="group" aria-label="Thuật toán lọc MPU-6050">
+                    <button class="seg-pill active" data-filter="complementary" type="button">Complementary</button>
+                    <button class="seg-pill" data-filter="kalman" type="button">1D Kalman</button>
+                    <button class="seg-pill" data-filter="raw_accel" type="button">Raw Accel</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB 2: MECHANICS & BATTERY -->
+              <div id="tabMech" class="tab-panel" role="tabpanel">
+                <div class="group-block">
+                  <p class="group-head">CẤU HÌNH KHUNG XE (KHUNG/ CAD · 68MM TIRE)</p>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slSlope">Độ dốc mặt đường (°)</label><span id="valSlope" class="param-val">0.0°</span></div>
+                    <input id="slSlope" class="precision-slider" type="range" min="-10" max="10" step="0.5" value="0" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slCom">Chiều cao trọng tâm CoG (mm)</label><span id="valCom" class="param-val">88 mm</span></div>
+                    <input id="slCom" class="precision-slider" type="range" min="60" max="140" step="2" value="88" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slMass">Khối lượng thân xe (kg)</label><span id="valMass" class="param-val">0.72 kg</span></div>
+                    <input id="slMass" class="precision-slider" type="range" min="0.40" max="1.50" step="0.02" value="0.72" />
+                  </div>
+                </div>
+
+                <div class="group-block">
+                  <p class="group-head">NGUỒN 3S LIPO (J1) &amp; NHIỄU CẢM BIẾN</p>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slBatt">Điện áp Pin 3S LiPo (V)</label><span id="valBatt" class="param-val">11.8 V</span></div>
+                    <input id="slBatt" class="precision-slider" type="range" min="9.4" max="12.6" step="0.1" value="11.8" />
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slNoise">Nhiễu gia tốc kế GY-521 (°)</label><span id="valNoise" class="param-val">0.35°</span></div>
+                    <input id="slNoise" class="precision-slider" type="range" min="0" max="3.0" step="0.05" value="0.35" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB 3: HARDWARE FAULTS & GPIO PINOUT -->
+              <div id="tabFaults" class="tab-panel" role="tabpanel">
+                <div class="group-block">
+                  <p class="group-head">TIÊM LỖI PHẦN CỨNG (PCB FAULT INJECTION)</p>
+                  <div class="fault-grid">
+                    <div id="faultCardInvert" class="fault-row">
+                      <div class="fault-meta">
+                        <strong>Đảo cực động cơ (AO1/AO2)</strong>
+                        <span>Đấu ngược dây J6/J7 → hồi tiếp dương, ngã ngay</span>
+                      </div>
+                      <label class="hw-switch"><input id="faultInvert" type="checkbox" aria-label="Bật lỗi đảo cực động cơ" /><span class="hw-switch-track"></span></label>
+                    </div>
+
+                    <div id="faultCardStby" class="fault-row">
+                      <div class="fault-meta">
+                        <strong>Chân STBY (IO16) mức LOW</strong>
+                        <span>TB6612FNG ngắt cầu H qua R1 10k</span>
+                      </div>
+                      <label class="hw-switch"><input id="faultStby" type="checkbox" aria-label="Bật lỗi STBY LOW" /><span class="hw-switch-track"></span></label>
+                    </div>
+
+                    <div id="faultCardI2c" class="fault-row">
+                      <div class="fault-meta">
+                        <strong>Treo bus I2C (IO21/IO22)</strong>
+                        <span>GY-521 mất phản hồi, góc bị đóng băng</span>
+                      </div>
+                      <label class="hw-switch"><input id="faultI2c" type="checkbox" aria-label="Bật lỗi treo I2C" /><span class="hw-switch-track"></span></label>
+                    </div>
+
+                    <div id="faultCardEnc" class="fault-row">
+                      <div class="fault-meta">
+                        <strong>Đứt dây Encoder (J6/J7)</strong>
+                        <span>Mất phản hồi vận tốc vòng ngoài</span>
+                      </div>
+                      <label class="hw-switch"><input id="faultEnc" type="checkbox" aria-label="Bật lỗi mất Encoder" /><span class="hw-switch-track"></span></label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="group-block">
+                  <p class="group-head">ESP32 GPIO PINOUT (GROUP_2.KICAD_PCB)</p>
+                  <table class="pin-table">
+                    <thead>
+                      <tr><th>SIGNAL</th><th>ESP32</th><th>HEADER</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>PWMA / AIN1 / AIN2</td><td>25 / 26 / 27</td><td>J10 (TB6612)</td></tr>
+                      <tr><td>PWMB / BIN1 / BIN2</td><td>33 / 14 / 13</td><td>J10 (TB6612)</td></tr>
+                      <tr><td>STBY (R1 10k)</td><td>16</td><td>J10 Pin 4</td></tr>
+                      <tr><td>I2C_SDA / SCL</td><td>21 / 22</td><td>J8 (0x68)</td></tr>
+                      <tr><td>ENC_L_A / B</td><td>18 / 19</td><td>J6 (Left)</td></tr>
+                      <tr><td>ENC_R_A / B</td><td>23 / 17</td><td>J7 (Right)</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+  </div>
+
+  <!-- ESP32 FIRMWARE EXPORT MODAL -->
+  <div id="codeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modalTitle" class="modal-title mono">Group2_BalanceBot.ino — ESP32 Firmware (PCB Rev H)</h2>
+        <div style="display:flex;gap:6px;">
+          <button id="btnCopyCode" class="btn solid-white xs" type="button">Copy Code</button>
+          <button id="btnDownloadCode" class="btn xs" type="button">Download .ino</button>
+          <button id="btnCloseModal" class="btn xs" type="button" aria-label="Đóng cửa sổ">ESC</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <pre id="codePreview" class="code-block"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
