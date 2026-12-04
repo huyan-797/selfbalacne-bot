@@ -228,7 +228,11 @@ export class PcbTwinRenderer {
       return net === this.selectedNet ? '#FFFFFF' : 'rgba(63, 63, 70, 0.22)';
     }
     const absPwm = Math.abs(tel.pwmCmd);
-    if (net === 'VMOTOR' || net === 'BUCK_IN') return tel.vMotorRail < 10.2 ? '#EF4444' : '#FF4F17';
+    if (net === 'VMOTOR' || net === 'BUCK_IN') {
+      if (tel.driverThermalTrip) return '#EF4444';
+      if (tel.driverOverCurrent) return Math.sin(t * 24) > 0 ? '#EF4444' : '#F59E0B';
+      return tel.vMotorRail < 10.2 ? '#EF4444' : '#FF4F17';
+    }
     if (net === '+5V') return '#F59E0B';
     if (net === '+3V3') return '#10B981';
     if (net === 'GND') return 'rgba(113, 113, 122, 0.34)';
@@ -304,17 +308,22 @@ export class PcbTwinRenderer {
       const c = comps[i];
       const isSelected = c.ref === this.selectedRef;
       const isHovered = c.ref === this.hoveredRef;
+      const isDriverHot = (c.ref === 'J9' || c.ref === 'J10') && (tel.driverThermalTrip || tel.driverOverCurrent);
 
-      ctx.fillStyle = c.ref === 'U1'
+      ctx.fillStyle = isDriverHot
+        ? (tel.driverThermalTrip ? 'rgba(239, 68, 68, 0.34)' : 'rgba(245, 158, 11, 0.24)')
+        : c.ref === 'U1'
         ? 'rgba(20, 20, 25, 0.88)'
         : isSelected ? 'rgba(255, 79, 23, 0.20)'
         : isHovered ? 'rgba(255, 255, 255, 0.08)'
         : 'rgba(18, 18, 22, 0.65)';
-      ctx.strokeStyle = isSelected ? '#FF4F17'
+      ctx.strokeStyle = isDriverHot
+        ? (tel.driverThermalTrip ? '#EF4444' : '#F59E0B')
+        : isSelected ? '#FF4F17'
         : isHovered ? '#F4F4F5'
         : c.ref === 'U1' ? 'rgba(255, 255, 255, 0.28)'
         : 'rgba(255, 255, 255, 0.20)';
-      ctx.lineWidth = isSelected ? 1.8 : 0.9;
+      ctx.lineWidth = isSelected || isDriverHot ? 1.8 : 0.9;
       ctx.beginPath();
       ctx.roundRect(c.bx, c.by, c.bw, c.bh, 2);
       ctx.fill();

@@ -65,7 +65,11 @@ const dom = {
   stagePitchBig: $('stagePitchBig'),
   stageEst: $('stageEst'),
   stageEnc: $('stageEnc'),
+  stageDrv: $('stageDrv'),
   stageUptime: $('stageUptime'),
+  mechChCurr: $('mechChCurr'),
+  mechDrvTemp: $('mechDrvTemp'),
+  mechEffMass: $('mechEffMass'),
   railVmot: $('railVmot'),
   railBuck: $('railBuck'),
   rail5v: $('rail5v'),
@@ -104,8 +108,8 @@ const pcbRenderer = new PcbTwinRenderer($('pcbCanvas'), (selection) => {
 });
 
 const scopeAngle = new TelemetryScope($('scopeAngle'), {
-  min: -24,
-  max: 24,
+  min: -45,
+  max: 45,
   series: [
     { key: 'targetAngleDeg', label: 'REF', color: '#71717A', width: 1.1, dashed: true },
     { key: 'estAngleDeg', label: 'IMU', color: '#FF4F17', width: 1.5 },
@@ -156,6 +160,43 @@ bindSlider('slCom', 'valCom', 'comHeight', (v) => `${v.toFixed(0)} mm`, (v) => v
 bindSlider('slMass', 'valMass', 'bodyMass', (v) => `${v.toFixed(2)} kg`);
 bindSlider('slBatt', 'valBatt', 'batteryVoltage', (v) => `${v.toFixed(1)} V`);
 bindSlider('slNoise', 'valNoise', 'imuNoiseDeg', (v) => `${v.toFixed(2)}°`);
+
+// --- Payload Weight, Mount Position & Driver Powertrain Controls ---
+function syncPayloadUI(grams) {
+  const g = Math.max(0, Math.min(1500, Math.round(grams)));
+  sim.params.payloadMassKg = g / 1000;
+  const sl = $('slPayload');
+  sl.value = g;
+  $('valPayload').textContent = g >= 1000 ? `${(g / 1000).toFixed(2)} kg` : `${g} g`;
+  syncSliderTrack(sl);
+  document.querySelectorAll('[data-payload]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.payload) === g);
+  });
+}
+
+$('slPayload').addEventListener('input', (e) => syncPayloadUI(parseFloat(e.target.value)));
+document.querySelectorAll('[data-payload]').forEach((btn) => {
+  btn.addEventListener('click', () => syncPayloadUI(Number(btn.dataset.payload)));
+});
+syncPayloadUI(0);
+
+document.querySelectorAll('[data-mount]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-mount]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    sim.params.payloadMount = btn.dataset.mount;
+  });
+});
+
+document.querySelectorAll('[data-driver]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-driver]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    sim.params.driverProfile = btn.dataset.driver;
+    sim.driverTempC = 32.0;
+    sim.driverThermalTrip = false;
+  });
+});
 
 // Sync initial IMU filter button
 document.querySelectorAll('[data-filter]').forEach((b) => {
@@ -493,6 +534,8 @@ $('btnReset').addEventListener('click', () => {
   resetSim(0.06);
 });
 $('btnDrop18').addEventListener('click', () => resetSim((18 * Math.PI) / 180));
+$('btnDrop30').addEventListener('click', () => resetSim((30 * Math.PI) / 180));
+$('btnDrop35').addEventListener('click', () => resetSim((35 * Math.PI) / 180));
 $('btnClearCharts').addEventListener('click', () => { scopeAngle.clear(); scopePwm.clear(); });
 
 $('btnToggleVectors').addEventListener('click', (e) => {
@@ -721,16 +764,26 @@ function updateDom(tel) {
   dom.kpiVel.textContent = `${tel.v.toFixed(2)} m/s`;
   dom.kpiPwm.textContent = `${tel.pwmPct >= 0 ? '+' : ''}${tel.pwmPct}%`;
   dom.kpiCurrent.textContent = `${tel.motorCurrent.toFixed(2)} A`;
+  dom.kpiCurrent.style.color = tel.driverThermalTrip ? 'var(--danger)' : tel.driverOverCurrent ? 'var(--warn)' : 'var(--text-primary)';
   dom.kpiVolt.textContent = `${tel.vMotorRail.toFixed(2)} V`;
   dom.kpiVolt.style.color = tel.vMotorRail < 10.2 ? 'var(--danger)' : 'var(--text-primary)';
 
   if (activeView === 'sim') {
+    const drvName = tel.driverProfile === 'high_power' ? 'DRV8871' : 'TB6612';
     dom.stageSysTag.textContent = `RK4 500HZ // PID 200HZ // ${sim.timeScale < 1 ? sim.timeScale + '× SLOW // ' : ''}${currentFps} FPS`;
     dom.stagePitchBig.textContent = pitchStr;
     dom.stagePitchBig.style.color = pitchColor;
     dom.stageEst.textContent = `IMU: ${tel.estAngleDeg >= 0 ? '+' : ''}${tel.estAngleDeg.toFixed(2)}°`;
     dom.stageEnc.textContent = `ENC: ${tel.encoderRate} t/s`;
+    dom.stageDrv.textContent = `${drvName}: ${tel.driverTempC.toFixed(0)}°C · ${tel.motorCurrentPerCh.toFixed(2)}A/ch`;
+    dom.stageDrv.style.color = tel.driverThermalTrip ? 'var(--danger)' : tel.driverOverCurrent ? 'var(--warn)' : 'var(--text-secondary)';
     dom.stageUptime.textContent = `UP: ${tel.uptimeBalanced.toFixed(1)}s`;
+
+    dom.mechChCurr.textContent = `${tel.motorCurrentPerCh.toFixed(2)} / ${tel.driverContLimitA.toFixed(1)}A`;
+    dom.mechChCurr.style.color = tel.driverOverCurrent ? 'var(--warn)' : 'var(--text-primary)';
+    dom.mechDrvTemp.textContent = `${tel.driverTempC.toFixed(0)}°C / 165°`;
+    dom.mechDrvTemp.style.color = tel.driverThermalTrip ? 'var(--danger)' : tel.driverTempC > 110 ? 'var(--warn)' : 'var(--text-primary)';
+    dom.mechEffMass.textContent = `${tel.effectiveMassKg.toFixed(2)}kg · ${(tel.comHeight * 1000).toFixed(0)}mm`;
 
     dom.railVmot.textContent = `${tel.vMotorRail.toFixed(2)}V`;
     dom.railBuck.textContent = `${tel.vBuckIn.toFixed(2)}V`;
@@ -739,9 +792,11 @@ function updateDom(tel) {
   }
 
   const anyFault = sim.faults.invertMotor || sim.faults.stbyLow || sim.faults.i2cFreeze || sim.faults.encoderFail;
-  const statusKey = tel.fallen ? 'danger:FALLEN'
+  const statusKey = tel.driverThermalTrip ? 'danger:TSD OVERHEAT'
+    : tel.fallen ? 'danger:FALLEN'
     : anyFault ? 'danger:HW FAULT'
-    : Math.abs(tel.pitchDeg) > 10 ? 'warn:RECOVERING'
+    : tel.driverOverCurrent ? 'warn:OVERCURRENT'
+    : Math.abs(tel.pitchDeg) > 12 ? 'warn:RECOVERING'
     : 'ok:BALANCED';
   if (statusKey !== lastStatusKey) {
     lastStatusKey = statusKey;

@@ -1,23 +1,52 @@
 // Real-time nonlinear Inverted Pendulum on Wheels + Group 2 Hardware-in-the-Loop Model
-// Zero-allocation RK4 500Hz physics + 200Hz Cascaded PID + MPU-6050 Sensor Fusion
+// Zero-allocation RK4 500Hz physics + 200Hz Cascaded PID + Payload CoG/Inertia + TB6612FNG Thermal Model
+
+export const DRIVER_PROFILES = {
+  tb6612: {
+    label: 'TB6612 + GA25 (1.2A)',
+    motorResistance: 6.0,    // GA25-370 12V ~300RPM (~1.9A stall @ 11.5V)
+    motorKt: 0.125,          // ~0.24 N·m stall per motor
+    motorKe: 0.35,           // ~310 RPM no-load (~1.07 m/s on 68mm wheel)
+    vDropDriver: 0.35,       // TB6612FNG Rds(on) ~0.5 Ohm
+    rdsOnTotal: 0.50,        // Ohm (high + low side)
+    rThetaJA: 95.0,          // °C/W on compact SSOP-24 breakout
+    contLimitA: 1.2,         // Continuous current limit per channel (A)
+    peakLimitA: 3.2,         // Short peak limit per channel (A)
+    maxMotorCurrentA: 2.2,   // Physical stall clamp per motor
+  },
+  high_power: {
+    label: 'DRV8871 + JGB37 (3.6A)',
+    motorResistance: 3.2,    // JGB37-520 12V 330RPM (~3.5A stall)
+    motorKt: 0.15,           // ~0.52 N·m stall per motor
+    motorKe: 0.33,           // ~330 RPM no-load (~1.17 m/s on 68mm wheel)
+    vDropDriver: 0.25,
+    rdsOnTotal: 0.22,
+    rThetaJA: 45.0,
+    contLimitA: 3.6,
+    peakLimitA: 6.0,
+    maxMotorCurrentA: 3.8,
+  },
+};
 
 export const DEFAULT_PARAMS = {
   // Mechanical (from khung.new CAD & Group 2 PCB)
   wheelRadius: 0.034,     // 68mm OD tire
-  bodyMass: 0.72,         // kg (chassis + 3S LiPo + PCB + standoffs)
+  bodyMass: 0.72,         // kg empty chassis + 3S LiPo + PCB + standoffs
   wheelMass: 0.14,        // kg (both wheels + rotors)
-  comHeight: 0.088,       // m (height of CoG above axle)
+  comHeight: 0.088,       // m empty CoG above axle
   gravity: 9.81,          // m/s^2
   slopeDeg: 0,            // ground inclination in degrees
   friction: 0.08,         // rolling & gearbox viscous damping
 
-  // Electrical / Power (J1 3S LiPo -> D1 1N5822 -> XL4015 -> +5V -> +3V3)
-  batteryVoltage: 11.8,   // 3S LiPo nominal-charged (9.6V .. 12.6V)
+  // Payload simulation (0 g .. 1500 g, mounted low 65mm or top 145mm)
+  payloadMassKg: 0.0,
+  payloadMount: 'top',    // 'low' (0.065m) | 'top' (0.145m)
+
+  // Power & Driver profile
+  driverProfile: 'tb6612', // 'tb6612' | 'high_power'
+  batteryVoltage: 11.8,   // 3S LiPo nominal-charged (9.4V .. 12.6V)
   batteryInternalR: 0.18, // Ohm
-  motorResistance: 4.2,   // Ohm per GA25-370
-  motorKt: 0.24,          // N·m/A (with ~34:1 gearbox)
-  motorKe: 0.24,          // V/(rad/s)
-  pwmDeadzone: 0.04,      // TB6612FNG + gearbox stiction deadzone
+  pwmDeadzone: 0.045,     // TB6612FNG + gearbox stiction deadzone
   encoderCPR: 374,        // 11 PPR * 34:1 gearbox
 
   // Cascaded PID (Inner Angle + Outer Velocity)
@@ -43,7 +72,7 @@ export const PID_PRESETS = {
   },
   agile: {
     label: 'Agile',
-    kp: 48.0, ki: 65.0, kd: 3.0, kvp: 6.0, kvi: 1.8, compAlpha: 0.985,
+    kp: 52.0, ki: 65.0, kd: 3.2, kvp: 6.0, kvi: 1.8, compAlpha: 0.985,
   },
   oscillating: {
     label: 'Oscill',
@@ -62,19 +91,16 @@ export const PID_PRESETS = {
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
 const INV_TWO_PI = 1 / (2 * Math.PI);
+const AMBIENT_TEMP_C = 32.0;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-// Fast Box-Muller Gaussian pair generator (caches spare value)
 let _hasSpare = false;
 let _spare = 0;
 function randn() {
-  if (_hasSpare) {
-    _hasSpare = false;
-    return _spare;
-  }
+  if (_hasSpare) { _hasSpare = false; return _spare; }
   let u = 0, v = 0;
   while (u === 0) u = Math.random();
   while (v === 0) v = Math.random();
@@ -96,7 +122,6 @@ export class BalanceBotSimulation {
     };
     this.timeScale = 1.0;
 
-    // Pre-allocated scratch buffers (zero GC per RK4 substep)
     this._k1 = new Float64Array(4);
     this._k2 = new Float64Array(4);
     this._k3 = new Float64Array(4);
@@ -104,14 +129,37 @@ export class BalanceBotSimulation {
     this._tel = {
       time: 0, x: 0, v: 0, pitchDeg: 0, estAngleDeg: 0, measAccelDeg: 0,
       targetAngleDeg: 0, omegaDps: 0, wheelAngle: 0, pwmCmd: 0, pwmDuty255: 0,
-      pwmPct: 0, dir: 0, stbyHigh: true, motorCurrent: 0, motorTorque: 0,
-      vMotorRail: 11.8, vBuckIn: 11.38, v5Rail: 5.01, v33Rail: 3.3,
+      pwmPct: 0, dir: 0, stbyHigh: true, motorCurrent: 0, motorCurrentPerCh: 0,
+      motorTorque: 0, vMotorRail: 11.8, vBuckIn: 11.38, v5Rail: 5.01, v33Rail: 3.3,
       encoderTicksL: 0, encoderTicksR: 0, encoderRate: 0, i2cActive: true,
       fallen: false, uptimeBalanced: 0, maxTiltSeenDeg: 0, slopeDeg: 0,
-      comHeight: 0.088, impulseActive: false, externalTorque: 0,
+      comHeight: 0.088, effectiveMassKg: 0.72, payloadMassKg: 0, payloadMount: 'top',
+      driverContLimitA: 1.2, driverPeakLimitA: 3.2, driverTempC: AMBIENT_TEMP_C,
+      driverOverCurrent: false, driverThermalTrip: false, driverProfile: 'tb6612',
+      impulseActive: false, externalTorque: 0,
     };
 
     this.reset(0.06);
+  }
+
+  getDriverSpec() {
+    return DRIVER_PROFILES[this.params.driverProfile] || DRIVER_PROFILES.tb6612;
+  }
+
+  // Parallel Axis Theorem combined mass, CoG height, and inertia for chassis + payload
+  getEffectiveBody() {
+    const p = this.params;
+    const m0 = p.bodyMass;
+    const l0 = p.comHeight;
+    const mp = p.payloadMassKg > 0 ? p.payloadMassKg : 0;
+    const hp = p.payloadMount === 'low' ? 0.065 : 0.145;
+    const mb = m0 + mp;
+    const l = (m0 * l0 + mp * hp) / mb;
+    const iBase = m0 * l0 * l0 * 0.45 + 0.0025;
+    const dl0 = l0 - l;
+    const dlp = hp - l;
+    const ib = iBase + m0 * dl0 * dl0 + mp * (dlp * dlp + 0.0005);
+    return { mb, l, ib };
   }
 
   reset(initialAngleRad = 0.06) {
@@ -142,10 +190,13 @@ export class BalanceBotSimulation {
     this.velIntegral = 0;
     this.targetAngleDeg = 0;
     this.pwmCmd = 0;
-    this.pwmLeft = 0;
-    this.pwmRight = 0;
     this.motorTorqueTotal = 0;
+    this.motorCurrentPerCh = 0;
     this.motorCurrentTotal = 0.14;
+
+    this.driverTempC = AMBIENT_TEMP_C;
+    this.driverThermalTrip = false;
+    this.driverOverCurrent = false;
 
     this.vMotorRail = this.params.batteryVoltage;
     this.vBuckIn = this.params.batteryVoltage - 0.42;
@@ -158,13 +209,13 @@ export class BalanceBotSimulation {
 
     this.ctrlAccum = 0;
     this.ctrlPeriod = 0.005;
-
     this.maxTiltSeenDeg = Math.abs(initDeg);
     this.uptimeBalanced = 0;
   }
 
   applyImpulse(forceN, durationSec = 0.14) {
-    this.externalTorque = forceN * this.params.comHeight;
+    const { l } = this.getEffectiveBody();
+    this.externalTorque = forceN * l;
     this.impulseTimer = durationSec;
   }
 
@@ -176,18 +227,14 @@ export class BalanceBotSimulation {
     this.kfAngle = this.estAngleDeg;
   }
 
-  // Zero-allocation coupled 2-DOF Lagrangian derivatives written directly to `out`
-  _computeDerivatives(v, th, om, motorTorque, extTorque, out) {
+  _computeDerivatives(v, th, om, motorTorque, extTorque, mb, l, ib, out) {
     const p = this.params;
     const r = p.wheelRadius;
-    const mb = p.bodyMass;
     const mw = p.wheelMass;
-    const l = p.comHeight;
     const g = p.gravity;
     const slope = p.slopeDeg * DEG2RAD;
 
     const mbl = mb * l;
-    const Ib = mbl * l * 0.45 + 0.0025;
     const M_eff = mw + mb + mw * 0.5;
     const cosT = Math.cos(th - slope);
     const sinT = Math.sin(th - slope);
@@ -198,7 +245,7 @@ export class BalanceBotSimulation {
     const F_grav_x = -(mw + mb) * g * Math.sin(slope);
 
     const a12 = mbl * cosT;
-    const a22 = Ib + mbl * l;
+    const a22 = ib + mbl * l;
     const rhs1 = motorTorque / r + F_damp + F_grav_x + mbl * om * om * sinT;
     const rhs2 = mbl * g * Math.sin(th) - motorTorque + extTorque - 0.015 * om;
 
@@ -263,7 +310,7 @@ export class BalanceBotSimulation {
       10.0
     );
 
-    if (this.fallen || this.faults.stbyLow) {
+    if (this.fallen || this.faults.stbyLow || this.driverThermalTrip) {
       this.pwmCmd = 0;
       this.angleIntegral = 0;
       this.velIntegral = 0;
@@ -275,9 +322,6 @@ export class BalanceBotSimulation {
       if (this.faults.invertMotor) out = -out;
       this.pwmCmd = out;
     }
-
-    this.pwmLeft = this.pwmCmd;
-    this.pwmRight = this.pwmCmd;
   }
 
   step(frameDt) {
@@ -286,9 +330,11 @@ export class BalanceBotSimulation {
     let remaining = dt;
 
     const p = this.params;
+    const drv = this.getDriverSpec();
+    const { mb, l, ib } = this.getEffectiveBody();
     const k1 = this._k1, k2 = this._k2, k3 = this._k3, k4 = this._k4;
     const invRadius = 1 / p.wheelRadius;
-    const invMotorR = 1 / p.motorResistance;
+    const invMotorR = 1 / drv.motorResistance;
     const invDeadSpan = 1 / (1 - p.pwmDeadzone);
 
     while (remaining > 1e-6) {
@@ -314,31 +360,50 @@ export class BalanceBotSimulation {
 
       const wheelOmega = this.v * invRadius;
       const absPwm = Math.abs(this.pwmCmd);
+      const motorDisabled = this.fallen || this.faults.stbyLow || this.driverThermalTrip;
       let effPwm = 0;
-      if (!this.fallen && !this.faults.stbyLow && absPwm > p.pwmDeadzone) {
+      if (!motorDisabled && absPwm > p.pwmDeadzone) {
         effPwm = (this.pwmCmd > 0 ? 1 : -1) * (absPwm - p.pwmDeadzone) * invDeadSpan;
       }
 
-      const vRailAvail = this.vMotorRail > 0.3 ? this.vMotorRail - 0.3 : 0;
-      const currentPerMotor = clamp((effPwm * vRailAvail - p.motorKe * wheelOmega) * invMotorR, -2.6, 2.6);
-      const totalCurrent = Math.abs(currentPerMotor) * 2 + 0.14;
+      const vRailAvail = this.vMotorRail > drv.vDropDriver ? this.vMotorRail - drv.vDropDriver : 0;
+      const currentPerMotor = motorDisabled
+        ? 0
+        : clamp((effPwm * vRailAvail - drv.motorKe * wheelOmega) * invMotorR, -drv.maxMotorCurrentA, drv.maxMotorCurrentA);
+      const absChI = Math.abs(currentPerMotor);
+      const totalCurrent = absChI * 2 + 0.14;
 
+      this.motorCurrentPerCh = absChI;
       this.motorCurrentTotal = totalCurrent;
+      this.driverOverCurrent = absChI > drv.contLimitA;
+
+      // Driver IC thermal ODE: dT/dt = (P_diss * R_thetaJA - (T - T_amb)) / tau_th
+      const pDissW = 2 * absChI * absChI * drv.rdsOnTotal;
+      const targetTempC = AMBIENT_TEMP_C + pDissW * drv.rThetaJA;
+      const tauTh = targetTempC > this.driverTempC ? 5.5 : 8.0;
+      this.driverTempC += ((targetTempC - this.driverTempC) / tauTh) * h;
+
+      if (this.driverTempC >= 165.0) {
+        this.driverThermalTrip = true;
+      } else if (this.driverThermalTrip && this.driverTempC <= 125.0) {
+        this.driverThermalTrip = false;
+      }
+
       this.vMotorRail = clamp(p.batteryVoltage - totalCurrent * p.batteryInternalR, 7.2, 12.6);
       this.vBuckIn = this.vMotorRail > 0.42 ? this.vMotorRail - 0.42 : 0;
       this.v5Rail = this.vBuckIn > 6.2 ? 5.01 : (this.vBuckIn > 1.2 ? this.vBuckIn - 1.2 : 0);
       this.v33Rail = this.v5Rail > 4.2 ? 3.30 : (this.v5Rail > 0.9 ? this.v5Rail - 0.9 : 0);
 
-      const totalTorque = this.fallen || this.faults.stbyLow ? 0 : 2 * p.motorKt * currentPerMotor;
+      const totalTorque = motorDisabled ? 0 : 2 * drv.motorKt * currentPerMotor;
       this.motorTorqueTotal = totalTorque;
 
       if (!this.fallen) {
         const v0 = this.v, th0 = this.theta, om0 = this.omega;
         const hh = 0.5 * h;
-        this._computeDerivatives(v0, th0, om0, totalTorque, extT, k1);
-        this._computeDerivatives(v0 + hh * k1[1], th0 + hh * k1[2], om0 + hh * k1[3], totalTorque, extT, k2);
-        this._computeDerivatives(v0 + hh * k2[1], th0 + hh * k2[2], om0 + hh * k2[3], totalTorque, extT, k3);
-        this._computeDerivatives(v0 + h * k3[1], th0 + h * k3[2], om0 + h * k3[3], totalTorque, extT, k4);
+        this._computeDerivatives(v0, th0, om0, totalTorque, extT, mb, l, ib, k1);
+        this._computeDerivatives(v0 + hh * k1[1], th0 + hh * k1[2], om0 + hh * k1[3], totalTorque, extT, mb, l, ib, k2);
+        this._computeDerivatives(v0 + hh * k2[1], th0 + hh * k2[2], om0 + hh * k2[3], totalTorque, extT, mb, l, ib, k3);
+        this._computeDerivatives(v0 + h * k3[1], th0 + h * k3[2], om0 + h * k3[3], totalTorque, extT, mb, l, ib, k4);
 
         const h6 = h * (1 / 6);
         this.x += h6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
@@ -348,8 +413,8 @@ export class BalanceBotSimulation {
 
         this.wheelAngle += this.v * invRadius * h;
 
-        if (Math.abs(this.theta) >= 1.18) {
-          this.theta = (this.theta > 0 ? 1 : -1) * 1.18;
+        if (Math.abs(this.theta) >= 1.22) {
+          this.theta = (this.theta > 0 ? 1 : -1) * 1.22;
           this.omega = 0;
           this.v *= 0.2;
           this.fallen = true;
@@ -377,6 +442,8 @@ export class BalanceBotSimulation {
 
   getTelemetry() {
     const t = this._tel;
+    const drv = this.getDriverSpec();
+    const { mb, l } = this.getEffectiveBody();
     const absPwm = Math.abs(this.pwmCmd);
     t.time = this.time;
     t.x = this.x;
@@ -391,8 +458,9 @@ export class BalanceBotSimulation {
     t.pwmDuty255 = Math.round(absPwm * 255);
     t.pwmPct = Math.round(this.pwmCmd * 100);
     t.dir = this.pwmCmd > 0.02 ? 1 : this.pwmCmd < -0.02 ? -1 : 0;
-    t.stbyHigh = !this.faults.stbyLow && !this.fallen;
+    t.stbyHigh = !this.faults.stbyLow && !this.fallen && !this.driverThermalTrip;
     t.motorCurrent = this.motorCurrentTotal;
+    t.motorCurrentPerCh = this.motorCurrentPerCh;
     t.motorTorque = this.motorTorqueTotal;
     t.vMotorRail = this.vMotorRail;
     t.vBuckIn = this.vBuckIn;
@@ -406,7 +474,16 @@ export class BalanceBotSimulation {
     t.uptimeBalanced = this.uptimeBalanced;
     t.maxTiltSeenDeg = this.maxTiltSeenDeg;
     t.slopeDeg = this.params.slopeDeg;
-    t.comHeight = this.params.comHeight;
+    t.comHeight = l;
+    t.effectiveMassKg = mb;
+    t.payloadMassKg = this.params.payloadMassKg;
+    t.payloadMount = this.params.payloadMount;
+    t.driverContLimitA = drv.contLimitA;
+    t.driverPeakLimitA = drv.peakLimitA;
+    t.driverTempC = this.driverTempC;
+    t.driverOverCurrent = this.driverOverCurrent;
+    t.driverThermalTrip = this.driverThermalTrip;
+    t.driverProfile = this.params.driverProfile;
     t.impulseActive = this.impulseTimer > 0;
     t.externalTorque = this.externalTorque;
     return t;

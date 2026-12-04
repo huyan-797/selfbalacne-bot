@@ -120,6 +120,7 @@
               <div class="stage-sub-metrics">
                 <span id="stageEst">IMU: +0.00°</span>
                 <span id="stageEnc">ENC: 0 t/s</span>
+                <span id="stageDrv">TB6612: 32°C · 0.00A/ch</span>
                 <span id="stageUptime">UP: 0.0s</span>
               </div>
             </div>
@@ -145,7 +146,9 @@
               <button id="btnPushLeft" class="dock-btn impulse" type="button" title="Tác động lực đẩy sang trái">−4.5N</button>
               <button id="btnPushRight" class="dock-btn impulse" type="button" title="Tác động lực đẩy sang phải">+4.5N</button>
               <button id="btnKickHard" class="dock-btn impulse" type="button" title="Tác động va chạm mạnh">+8.0N</button>
-              <button id="btnDrop18" class="dock-btn impulse" type="button" title="Thả xe từ góc nghiêng 18 độ">18° DROP</button>
+              <button id="btnDrop18" class="dock-btn impulse" type="button" title="Thả xe từ góc nghiêng 18 độ">18°</button>
+              <button id="btnDrop30" class="dock-btn impulse" type="button" title="Thả xe từ góc nghiêng 30 độ">30°</button>
+              <button id="btnDrop35" class="dock-btn impulse" type="button" title="Thả xe từ góc nghiêng 35 độ (sát ngưỡng cứu)">35°</button>
 
               <span class="dock-divider" aria-hidden="true"></span>
 
@@ -298,20 +301,47 @@
                 </div>
               </div>
 
-              <!-- TAB 2: MECHANICS & BATTERY -->
+              <!-- TAB 2: MECHANICS, PAYLOAD & DRIVER CURRENT LIMIT -->
               <div id="tabMech" class="tab-panel" role="tabpanel">
                 <div class="group-block">
-                  <p class="group-head">CẤU HÌNH KHUNG XE (KHUNG/ CAD · 68MM TIRE)</p>
+                  <p class="group-head">TẢI TRỌNG THÊM &amp; HẠN DÒNG DRIVER (TB6612 1.2A/CH)</p>
+                  <div class="thermal-box">
+                    <div class="thermal-cell"><span>DÒNG 1 KÊNH</span><strong id="mechChCurr">0.00 / 1.2A</strong></div>
+                    <div class="thermal-cell"><span>NHIỆT IC (TSD)</span><strong id="mechDrvTemp">32°C / 165°</strong></div>
+                    <div class="thermal-cell"><span>TỔNG KL / CoG</span><strong id="mechEffMass">0.72kg · 88mm</strong></div>
+                  </div>
+                  <div class="payload-pills" role="group" aria-label="Chọn nhanh mức tải trọng">
+                    <button class="seg-pill active" data-payload="0" type="button">0 g</button>
+                    <button class="seg-pill" data-payload="500" type="button">+500 g</button>
+                    <button class="seg-pill" data-payload="1000" type="button">+1.0 kg</button>
+                    <button class="seg-pill" data-payload="1500" type="button">+1.5 kg</button>
+                  </div>
+                  <div class="param-row">
+                    <div class="param-head"><label class="param-label" for="slPayload">Khối lượng tải đặt thêm (g)</label><span id="valPayload" class="param-val">0 g</span></div>
+                    <input id="slPayload" class="precision-slider" type="range" min="0" max="1500" step="50" value="0" />
+                  </div>
+                  <div class="dual-pills" role="group" aria-label="Vị trí đặt tải trên khung xe">
+                    <button class="seg-pill" data-mount="low" type="button">Đặt tầng thấp (65mm)</button>
+                    <button class="seg-pill active" data-mount="top" type="button">Đặt tầng trên (145mm)</button>
+                  </div>
+                  <div class="dual-pills" role="group" aria-label="Cấu hình cầu H và động cơ">
+                    <button class="seg-pill active" data-driver="tb6612" type="button">TB6612 + GA25 (1.2A)</button>
+                    <button class="seg-pill" data-driver="high_power" type="button">DRV8871 + JGB37 (3.6A)</button>
+                  </div>
+                </div>
+
+                <div class="group-block">
+                  <p class="group-head">CẤU HÌNH KHUNG GỐC &amp; ĐỊA HÌNH</p>
                   <div class="param-row">
                     <div class="param-head"><label class="param-label" for="slSlope">Độ dốc mặt đường (°)</label><span id="valSlope" class="param-val">0.0°</span></div>
                     <input id="slSlope" class="precision-slider" type="range" min="-10" max="10" step="0.5" value="0" />
                   </div>
                   <div class="param-row">
-                    <div class="param-head"><label class="param-label" for="slCom">Chiều cao trọng tâm CoG (mm)</label><span id="valCom" class="param-val">88 mm</span></div>
+                    <div class="param-head"><label class="param-label" for="slCom">Chiều cao CoG khung gốc (mm)</label><span id="valCom" class="param-val">88 mm</span></div>
                     <input id="slCom" class="precision-slider" type="range" min="60" max="140" step="2" value="88" />
                   </div>
                   <div class="param-row">
-                    <div class="param-head"><label class="param-label" for="slMass">Khối lượng thân xe (kg)</label><span id="valMass" class="param-val">0.72 kg</span></div>
+                    <div class="param-head"><label class="param-label" for="slMass">Khối lượng khung gốc (kg)</label><span id="valMass" class="param-val">0.72 kg</span></div>
                     <input id="slMass" class="precision-slider" type="range" min="0.40" max="1.50" step="0.02" value="0.72" />
                   </div>
                 </div>

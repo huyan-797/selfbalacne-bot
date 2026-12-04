@@ -204,33 +204,41 @@ export class RobotCanvasRenderer {
 
     const thetaRad = (tel.pitchDeg * Math.PI) / 180;
     if (this.showVectors) {
-      const arcR = 168;
+      const arcR = 172;
+      const maxArcRad = (46 * Math.PI) / 180; // ±45° gimbal protractor
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(0, 0, arcR, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62);
+      ctx.arc(0, 0, arcR, -Math.PI / 2 - maxArcRad, -Math.PI / 2 + maxArcRad);
       ctx.stroke();
 
       ctx.font = '500 9.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
-      for (let deg = -30; deg <= 30; deg += 5) {
+      for (let deg = -45; deg <= 45; deg += 5) {
         const a = -Math.PI / 2 + (deg * Math.PI) / 180;
         const isMajor = deg % 15 === 0;
+        const isDangerZone = Math.abs(deg) >= 35;
         const r0 = arcR - (isMajor ? 8 : 4);
-        ctx.strokeStyle = deg === 0 ? 'rgba(255, 255, 255, 0.45)' : isMajor ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.10)';
+        ctx.strokeStyle = deg === 0
+          ? 'rgba(255, 255, 255, 0.45)'
+          : isDangerZone && isMajor
+          ? 'rgba(239, 68, 68, 0.42)'
+          : isMajor
+          ? 'rgba(255, 255, 255, 0.24)'
+          : 'rgba(255, 255, 255, 0.10)';
         ctx.beginPath();
         ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
         ctx.lineTo(Math.cos(a) * arcR, Math.sin(a) * arcR);
         ctx.stroke();
         if (isMajor) {
-          ctx.fillStyle = deg === 0 ? '#A1A1AA' : '#52525B';
-          ctx.fillText(deg === 0 ? '0°' : (deg > 0 ? `+${deg}` : `${deg}`), Math.cos(a) * (arcR + 13), Math.sin(a) * (arcR + 13) + 3);
+          ctx.fillStyle = deg === 0 ? '#A1A1AA' : isDangerZone ? 'rgba(239, 68, 68, 0.72)' : '#52525B';
+          ctx.fillText(deg === 0 ? '0°' : (deg > 0 ? `+${deg}` : `${deg}`), Math.cos(a) * (arcR + 14), Math.sin(a) * (arcR + 14) + 3);
         }
       }
 
       if (Math.abs(thetaRad) > 0.005) {
-        const clampedTh = Math.max(-0.62, Math.min(0.62, thetaRad));
-        ctx.strokeStyle = tel.fallen ? '#EF4444' : Math.abs(tel.pitchDeg) > 10 ? '#F59E0B' : '#FF4F17';
+        const clampedTh = Math.max(-maxArcRad, Math.min(maxArcRad, thetaRad));
+        ctx.strokeStyle = tel.fallen || tel.driverThermalTrip ? '#EF4444' : Math.abs(tel.pitchDeg) > 25 ? '#F59E0B' : '#FF4F17';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(0, 0, arcR, -Math.PI / 2, -Math.PI / 2 + clampedTh, clampedTh < 0);
@@ -381,6 +389,37 @@ export class RobotCanvasRenderer {
     ctx.fillRect(19, tier3Y - 10, 9, 6);
     ctx.strokeRect(19, tier3Y - 10, 9, 6);
 
+    // Physical Payload Weight Block (0.1 kg .. 1.5 kg mounted Top or Low)
+    if (tel.payloadMassKg > 0.01) {
+      const kg = tel.payloadMassKg;
+      const bw = 34 + Math.min(20, kg * 14);
+      const bh = 14 + Math.min(18, kg * 12);
+      const by = tel.payloadMount === 'low' ? (tier1Y - 26 - bh - 2) : (tier3Y - 18 - bh);
+
+      const loadGrad = ctx.createLinearGradient(-bw / 2, by, bw / 2, by + bh);
+      loadGrad.addColorStop(0, '#52525B');
+      loadGrad.addColorStop(0.5, '#3F3F46');
+      loadGrad.addColorStop(1, '#27272A');
+      ctx.fillStyle = loadGrad;
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-bw / 2, by, bw, bh, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Hazard corner accent
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillRect(-bw / 2, by, 4, bh);
+
+      ctx.fillStyle = '#FEF3C7';
+      ctx.font = '700 8.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      const lbl = kg >= 1 ? `+${kg.toFixed(2)}kg` : `+${Math.round(kg * 1000)}g`;
+      ctx.fillText(lbl, 2, by + bh * 0.5 + 3);
+      ctx.textAlign = 'left';
+    }
+
     if (this.showVectors) {
       const comPx = -tel.comHeight * ppm;
       ctx.strokeStyle = '#FF4F17';
@@ -494,18 +533,42 @@ export class RobotCanvasRenderer {
     }
     ctx.restore();
 
-    if (tel.fallen) {
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+    if (tel.fallen || tel.driverThermalTrip) {
+      const isTsd = tel.driverThermalTrip && !tel.fallen;
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(w * 0.5 - 140, 16, 280, 32, 4);
+      ctx.roundRect(w * 0.5 - 160, 16, 320, 32, 4);
       ctx.fill();
       ctx.stroke();
       ctx.font = '600 11px "JetBrains Mono", monospace';
       ctx.fillStyle = '#FCA5A5';
       ctx.textAlign = 'center';
-      ctx.fillText('STABILITY LOST — PRESS [R] TO RECOVER', w * 0.5, 36);
+      ctx.fillText(
+        isTsd
+          ? `TB6612 THERMAL SHUTDOWN (${tel.driverTempC.toFixed(0)}°C) — NGẮT CẦU H!`
+          : 'STABILITY LOST — PRESS [R] TO RECOVER',
+        w * 0.5,
+        36
+      );
+      ctx.textAlign = 'left';
+    } else if (tel.driverOverCurrent) {
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(w * 0.5 - 155, 16, 310, 28, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '600 10.5px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#FDE68A';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `OVERCURRENT: ${tel.motorCurrentPerCh.toFixed(2)}A/CH > ${tel.driverContLimitA.toFixed(1)}A (${tel.driverTempC.toFixed(0)}°C)`,
+        w * 0.5,
+        34
+      );
       ctx.textAlign = 'left';
     }
   }
