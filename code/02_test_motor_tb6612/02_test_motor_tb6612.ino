@@ -1,83 +1,93 @@
 /*
  * =========================================================================
- * [TEST 02] KIỂM TRA MẠCH CẦU H TB6612FNG & 2 ĐỘNG CƠ GA25-370
+ * [TEST 02] KIỂM TRA MẠCH CẦU H TB6612FNG & 2 ĐỘNG CƠ GA25-370 (20kHz PWM)
  * Dự án: BKU Group 2 - Self-Balancing Robot (Group_2.kicad_pcb Rev H)
  * =========================================================================
  * Chân kết nối theo Group_2.kicad_pcb (Header J10 -> TB6612FNG):
- *   - PWMA -> ESP32 GPIO 25  (J10 Pin 1)  | Motor Trái (J6: AO1/AO2)
- *   - AIN2 -> ESP32 GPIO 27  (J10 Pin 2)
- *   - AIN1 -> ESP32 GPIO 26  (J10 Pin 3)
- *   - STBY -> ESP32 GPIO 16  (J10 Pin 4, có R1 10k)
- *   - BIN1 -> ESP32 GPIO 14  (J10 Pin 5)  | Motor Phải (J7: BO1/BO2)
- *   - BIN2 -> ESP32 GPIO 13  (J10 Pin 6)
- *   - PWMB -> ESP32 GPIO 33  (J10 Pin 7)
+ *   - PWMA=IO25, AIN1=IO26, AIN2=IO27 (Motor Trái J6: AO1/AO2)
+ *   - PWMB=IO33, BIN1=IO14, BIN2=IO13 (Motor Phải J7: BO1/BO2)
+ *   - STBY=IO16 (có điện trở kéo R1 10k)
  *
- * Mục tiêu test:
- *   1. Kiểm tra chân STBY (IO16) kích hoạt đúng mạch cầu H TB6612FNG.
- *   2. Test riêng bánh TRÁI, riêng bánh PHẢI, rồi cả 2 bánh tiến/lùi.
- *   3. Kiểm tra chiều quay: Khi chạy "TIẾN", cả 2 bánh PHẢI quay cùng chiều
- *      đẩy xe về phía trước. Nếu 1 bánh quay ngược -> đổi INVERT_LEFT/RIGHT
- *      hoặc đảo 2 dây động cơ trên J6/J7.
- *
- * LƯU Ý AN TOÀN: Kê bánh xe LÊN CAO khỏi mặt bàn trước khi cắm pin 3S (J1)!
+ * Đặc điểm kỹ thuật:
+ *   - Dùng PWM siêu âm 20 kHz (êm ru, không rít động cơ GA25-370).
+ *   - Tương thích cả ESP32 Arduino Core 2.x và Core 3.x.
+ * LƯU Ý AN TOÀN: Kê 2 bánh xe HỞ KHỎI MẶT BÀN trước khi cắm pin 3S (J1)!
  */
 
-constexpr int PIN_PWMA = 25;
-constexpr int PIN_AIN1 = 26;
-constexpr int PIN_AIN2 = 27;
-constexpr int PIN_STBY = 16;
-constexpr int PIN_BIN1 = 14;
-constexpr int PIN_BIN2 = 13;
-constexpr int PIN_PWMB = 33;
+#include <esp_arduino_version.h>
 
-// Đổi thành true nếu bánh tương ứng quay ngược chiều thực tế
+constexpr int PIN_PWMA = 25, PIN_AIN1 = 26, PIN_AIN2 = 27;
+constexpr int PIN_PWMB = 33, PIN_BIN1 = 14, PIN_BIN2 = 13;
+constexpr int PIN_STBY = 16;
+
+constexpr uint32_t PWM_FREQ_HZ = 20000; // 20 kHz silent ultrasonic PWM
+constexpr uint8_t  PWM_RES_BITS = 8;    // Duty 0..255
+constexpr int CH_LEFT = 0, CH_RIGHT = 1;
+
+// Đổi thành true nếu bánh tương ứng quay ngược chiều tiến thực tế
 constexpr bool INVERT_LEFT  = false;
 constexpr bool INVERT_RIGHT = false;
 
-void driveMotorRaw(int pinIn1, int pinIn2, int pinPwm, int pwmVal, bool invert) {
+inline void pwmInitPin(int pin, int ch) {
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(pin, PWM_FREQ_HZ, PWM_RES_BITS);
+#else
+  ledcSetup(ch, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcAttachPin(pin, ch);
+#endif
+}
+
+inline void pwmWriteDuty(int pin, int ch, uint8_t duty) {
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(pin, duty);
+#else
+  ledcWrite(ch, duty);
+#endif
+}
+
+void driveMotorRaw(int pinIn1, int pinIn2, int pinPwm, int ch, int pwmVal, bool invert) {
   if (invert) pwmVal = -pwmVal;
   pwmVal = constrain(pwmVal, -255, 255);
 
   if (pwmVal > 0) {
-    digitalWrite(pinIn1, HIGH);
-    digitalWrite(pinIn2, LOW);
-    analogWrite(pinPwm, pwmVal);
+    digitalWrite(pinIn1, HIGH); digitalWrite(pinIn2, LOW);
+    pwmWriteDuty(pinPwm, ch, (uint8_t)pwmVal);
   } else if (pwmVal < 0) {
-    digitalWrite(pinIn1, LOW);
-    digitalWrite(pinIn2, HIGH);
-    analogWrite(pinPwm, -pwmVal);
+    digitalWrite(pinIn1, LOW); digitalWrite(pinIn2, HIGH);
+    pwmWriteDuty(pinPwm, ch, (uint8_t)(-pwmVal));
   } else {
-    // Phanh ngắn mạch (Short Brake) để dừng bánh nhanh
-    digitalWrite(pinIn1, HIGH);
-    digitalWrite(pinIn2, HIGH);
-    analogWrite(pinPwm, 0);
+    // Phanh ngắn mạch (Short Brake)
+    digitalWrite(pinIn1, HIGH); digitalWrite(pinIn2, HIGH);
+    pwmWriteDuty(pinPwm, ch, 0);
   }
 }
 
 void setMotors(int leftPwm, int rightPwm) {
-  driveMotorRaw(PIN_AIN1, PIN_AIN2, PIN_PWMA, leftPwm, INVERT_LEFT);
-  driveMotorRaw(PIN_BIN1, PIN_BIN2, PIN_PWMB, rightPwm, INVERT_RIGHT);
+  driveMotorRaw(PIN_AIN1, PIN_AIN2, PIN_PWMA, CH_LEFT, leftPwm, INVERT_LEFT);
+  driveMotorRaw(PIN_BIN1, PIN_BIN2, PIN_PWMB, CH_RIGHT, rightPwm, INVERT_RIGHT);
 }
 
 void setup() {
   Serial.begin(115200);
   delay(400);
 
-  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT); pinMode(PIN_PWMA, OUTPUT);
-  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT); pinMode(PIN_PWMB, OUTPUT);
+  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT);
+  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT);
   pinMode(PIN_STBY, OUTPUT);
 
-  // Giữ STBY LOW ban đầu để động cơ không giật khi khởi động
+  pwmInitPin(PIN_PWMA, CH_LEFT);
+  pwmInitPin(PIN_PWMB, CH_RIGHT);
+
   digitalWrite(PIN_STBY, LOW);
   setMotors(0, 0);
 
   Serial.println("====================================================");
-  Serial.println(" BKU GROUP 2 - TEST 02: TB6612FNG & 2x GA25-370");
+  Serial.println(" BKU GROUP 2 - TEST 02: TB6612FNG (20kHz PWM)");
   Serial.println(" [AN TOÀN] Đảm bảo 2 bánh xe đã kê hở khỏi mặt bàn!");
   Serial.println("====================================================");
   delay(2000);
 
-  digitalWrite(PIN_STBY, HIGH); // Bật cầu H TB6612FNG
+  digitalWrite(PIN_STBY, HIGH);
   Serial.println("[STBY] IO16 = HIGH -> Đã kích hoạt TB6612FNG.");
 }
 
@@ -105,9 +115,9 @@ void loop() {
   setMotors(0, 0);
   delay(800);
 
-  Serial.println("[5/5] Test ngắt STBY (IO16 = LOW) - Bánh phải thả tự do...");
+  Serial.println("[5/5] Test ngắt STBY (IO16 = LOW) - Bánh phải dừng hẳn...");
   digitalWrite(PIN_STBY, LOW);
-  setMotors(180, 180); // Cố tình cấp PWM khi STBY LOW -> động cơ KHÔNG được quay!
+  setMotors(180, 180);
   delay(1500);
 
   setMotors(0, 0);

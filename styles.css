@@ -1146,59 +1146,6 @@ input[type="range"].precision-slider::-moz-range-thumb {
   color: var(--accent);
 }
 
-/* ==========================================================================
-   MODAL (Firmware Studio & Shortcuts)
-   ========================================================================== */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: rgba(0, 0, 0, 0.78);
-  backdrop-filter: blur(6px);
-  display: none;
-  place-items: center;
-  padding: 20px;
-}
-
-.modal-backdrop.open {
-  display: grid;
-}
-
-.modal {
-  width: min(840px, 100%);
-  max-height: 86vh;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.75);
-}
-
-.modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.modal-title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.modal-body {
-  flex: 1;
-  overflow: auto;
-  padding: 12px 14px;
-  background: var(--bg-void);
-}
-
 .code-block {
   margin: 0;
   font-family: var(--font-mono);
@@ -1291,13 +1238,13 @@ input[type="range"].precision-slider::-moz-range-thumb {
   padding: 14px 16px 24px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .doc-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -1308,15 +1255,32 @@ input[type="range"].precision-slider::-moz-range-thumb {
   color: var(--text-secondary);
 }
 
+.flash-spec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-void);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.flash-spec-bar strong {
+  color: var(--ok);
+}
+
 .doc-section {
   border-top: 1px solid var(--border);
-  padding-top: 12px;
+  padding-top: 11px;
 }
 
 .doc-section h3 {
-  margin: 0 0 6px;
+  margin: 0 0 7px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1324,21 +1288,24 @@ input[type="range"].precision-slider::-moz-range-thumb {
 }
 
 .doc-item {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
+}
+.doc-item:last-child {
+  margin-bottom: 0;
 }
 
 .doc-item strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-primary);
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .doc-item p {
   margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .checklist {
@@ -1374,6 +1341,76 @@ input[type="range"].precision-slider::-moz-range-thumb {
   color: var(--text-primary);
 }
 
+/* Hardware Calibration Controls in Mục Run */
+.hw-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.hw-cal-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all var(--ease);
+}
+
+.hw-cal-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.hw-cal-btn.on {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.hw-cal-btn strong {
+  color: var(--text-primary);
+}
+
+.hw-num-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hw-num-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.hw-num-field input {
+  width: 56px;
+  background: var(--bg-void);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xs);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 5px;
+  text-align: right;
+}
+
 .studio-code-pane {
   display: flex;
   flex-direction: column;
@@ -1385,19 +1422,96 @@ input[type="range"].precision-slider::-moz-range-thumb {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   height: 38px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .studio-code-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 18px;
+  padding: 14px 16px;
+}
+
+/* Built-in USB Web Serial Drawer */
+.serial-drawer {
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.serial-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+}
+
+.serial-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.serial-status.ok { color: var(--ok); }
+.serial-status.warn { color: var(--warn); }
+.serial-status.danger { color: var(--danger); }
+
+.serial-body {
+  display: none;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  background: var(--bg-void);
+}
+
+.serial-drawer.open .serial-body {
+  display: flex;
+}
+
+.serial-log {
+  height: 124px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #D4D4D8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.serial-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.serial-input {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .pid-sync-grid {
@@ -1407,7 +1521,7 @@ input[type="range"].precision-slider::-moz-range-thumb {
 }
 
 .pid-sync-cell {
-  padding: 7px 9px;
+  padding: 6px 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--bg-surface);
@@ -1416,29 +1530,37 @@ input[type="range"].precision-slider::-moz-range-thumb {
 .pid-sync-cell span {
   display: block;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   color: var(--text-muted);
 }
 
 .pid-sync-cell strong {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--accent);
 }
 
 .cmd-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
+  gap: 5px;
 }
 
 .cmd-chip {
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   font-size: 11px;
   color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--ease), background var(--ease);
+}
+
+.cmd-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 .cmd-chip code {

@@ -1,14 +1,48 @@
-// Structured ESP32 Firmware & Hardware Bring-up Library for the Web Workbench
-// Matches code/01..04 sketches and Group_2.kicad_pcb (Rev H) exact GPIO pinout
+// Live-Synced ESP32 Firmware Library (20kHz Ultrasonic PWM, Core 2.x & 3.x safe, Wire.h only)
+// Matches Group_2.kicad_pcb (Rev H) exact GPIO pinout & dynamically embeds user HW calibration + PID
 
-export const TEST_SKETCHES = [
+export const DEFAULT_HW_CONFIG = {
+  useXAxis: false,     // false = Y-Z plane, true = X-Z plane (if GY-521 rotated 90 deg)
+  invertLeft: false,   // Invert Left motor (J6 AO1/AO2)
+  invertRight: false,  // Invert Right motor (J7 BO1/BO2)
+  encLSign: 1,         // +1 or -1
+  encRSign: -1,        // +1 or -1 (symmetric mounting default)
+  encoderCPR: 374,     // GA25-370 ~34:1 gearbox
+  pwmDeadzone: 12,     // 0..40 (out of 255)
+  fallCutoffDeg: 45,   // Safety STBY cutoff angle
+};
+
+const PWM_HELPER_CPP = `#include <esp_arduino_version.h>
+constexpr uint32_t PWM_FREQ_HZ  = 20000; // 20 kHz silent ultrasonic PWM
+constexpr uint8_t  PWM_RES_BITS = 8;
+constexpr int CH_LEFT = 0, CH_RIGHT = 1;
+
+inline void pwmInitPin(int pin, int ch) {
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(pin, PWM_FREQ_HZ, PWM_RES_BITS);
+#else
+  ledcSetup(ch, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcAttachPin(pin, ch);
+#endif
+}
+
+inline void pwmWriteDuty(int pin, int ch, uint8_t duty) {
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(pin, duty);
+#else
+  ledcWrite(ch, duty);
+#endif
+}`;
+
+export const TEST_SKETCH_META = [
   {
     id: 'test-mpu',
     badge: 'TEST 01',
+    folder: '01_test_mpu_angle',
     filename: '01_test_mpu_angle.ino',
     repoPath: 'code/01_test_mpu_angle/01_test_mpu_angle.ino',
     title: 'Test Cảm Biến Góc GY-521 (MPU-6050)',
-    subtitle: 'I2C Scanner 0x68 · Hiệu chuẩn Gyro Bias · Lọc Complementary 200Hz',
+    subtitle: 'I2C Scanner 0x68 · Tự hiệu chuẩn Gyro Bias · Lọc Complementary 200Hz',
     pins: [
       { sig: 'I2C_SDA', gpio: 'IO21', hdr: 'J8 Pin 4' },
       { sig: 'I2C_SCL', gpio: 'IO22', hdr: 'J8 Pin 3' },
@@ -17,33 +51,39 @@ export const TEST_SKETCHES = [
     ],
     explanation: [
       {
-        heading: '1. Nguyên lý đọc & lọc góc (Không cần thư viện ngoài)',
-        body: 'Code giao tiếp trực tiếp thanh ghi MPU-6050 qua Wire.h (I2C 400kHz), bật bộ lọc thông thấp phần cứng DLPF = 44Hz (0x1A = 0x03) để triệt rung hộp số GA25-370, sau đó lấy trung bình 400 mẫu khi xe đứng yên để khử sai số trôi Gyro Bias.',
+        heading: '1. Giao tiếp thanh ghi trực tiếp (Không cần thư viện ngoài)',
+        body: 'Dùng trực tiếp Wire.h (I2C 400kHz), bật bộ lọc DLPF = 44Hz (0x1A = 0x03) để triệt rung động cơ GA25-370 và lấy trung bình 400 mẫu đầu để khử độ trôi Gyro Bias.',
       },
       {
         heading: '2. Công thức Complementary Filter (200Hz, α = 0.98)',
-        body: 'θ(k) = 0.98 × (θ(k-1) + ω_gyro × dt) + 0.02 × θ_accel — kết hợp 98% độ nhạy tức thời của Gyro và 2% độ ổn định trọng lực của Accelerometer để góc không bị nhiễu rung và không bị trôi.',
+        body: 'θ(k) = 0.98 × (θ(k-1) + ω_gyro × dt) + 0.02 × θ_accel — phản hồi cực nhanh theo Gyro mà không bị trôi góc theo thời gian.',
       },
     ],
     checklist: [
-      'Chỉ cắm USB vào ESP32 (chưa cần cắm pin 3S). Mở Serial Monitor / Serial Plotter 115200 baud.',
+      'Chỉ cắm cáp USB vào ESP32 (chưa cần cắm pin 3S). Mở Serial Monitor / Web Serial 115200 baud.',
       'Xác nhận log báo "Tìm thấy thiết bị tại 0x68 (MPU-6050 OK!)".',
-      'Giữ xe đứng thẳng: FilteredDeg phải ổn định quanh 0° ± 1° (ghi nhớ độ lệch để làm Trim).',
-      'Nghiêng xe về phía trước → góc tăng dương (+). Nếu sai trục, đổi ay ↔ ax và gx ↔ gy.',
+      'Giữ xe đứng thẳng: FilteredDeg ổn định quanh 0° ± 1° (ghi nhớ độ lệch để chỉnh Trim).',
+      'Nghiêng xe về phía trước → góc tăng dương (+). Nếu ngược trục, bật tùy chọn X-Z bên Mục Run.',
     ],
-    code: `/*
+    generate(hw) {
+      return `/*
+ * =========================================================================
  * [TEST 01] KIỂM TRA CẢM BIẾN GÓC GY-521 (MPU-6050)
- * Group_2.kicad_pcb Rev H: SDA=IO21, SCL=IO22, AD0=GND (0x68)
+ * Dự án: BKU Group 2 - Self-Balancing Robot (Group_2.kicad_pcb Rev H)
+ * Board: NodeMCU-32S / ESP32 Dev Module | Baud: 115200 | Libs: Wire.h only
+ * =========================================================================
  */
+
 #include <Wire.h>
 
-constexpr int PIN_SDA = 21;
-constexpr int PIN_SCL = 22;
-constexpr uint8_t MPU_ADDR = 0x68;
-constexpr float COMP_ALPHA = 0.98f;
-constexpr uint32_t LOOP_US = 5000; // 200 Hz
+constexpr int      PIN_SDA    = 21;   // U1 IO21 -> J8 Pin 4
+constexpr int      PIN_SCL    = 22;   // U1 IO22 -> J8 Pin 3
+constexpr uint8_t  MPU_ADDR   = 0x68; // AD0 = GND (J8 Pin 7)
+constexpr bool     USE_X_AXIS = ${hw.useXAxis}; // ${hw.useXAxis ? 'X-Z plane' : 'Y-Z plane'}
+constexpr float    COMP_ALPHA = 0.98f;
+constexpr uint32_t LOOP_US    = 5000; // 200 Hz
 
-float gyroBiasX = 0.0f;
+float gyroBias = 0.0f;
 float pitchFiltered = 0.0f;
 uint32_t lastMicros = 0, lastPrintMs = 0;
 
@@ -68,18 +108,27 @@ bool mpuReadRaw(int16_t &ax, int16_t &ay, int16_t &az, int16_t &gx, int16_t &gy,
   return true;
 }
 
+inline float getAccelDeg(int16_t ax, int16_t ay, int16_t az) {
+  return USE_X_AXIS ? atan2f((float)ax, (float)az) * 57.29578f
+                    : atan2f((float)ay, (float)az) * 57.29578f;
+}
+
+inline float getGyroRaw(int16_t gx, int16_t gy) {
+  return USE_X_AXIS ? (float)gy : (float)gx;
+}
+
 void scanI2C() {
-  Serial.println("[I2C] Quét thiết bị trên SDA=IO21, SCL=IO22...");
-  bool found = false;
+  Serial.println("\\n[I2C] Quét thiết bị trên SDA=IO21, SCL=IO22...");
+  bool foundMpu = false;
   for (uint8_t addr = 1; addr < 127; addr++) {
     Wire.beginTransmission(addr);
     if (Wire.endTransmission() == 0) {
       Serial.printf("  -> Tìm thấy 0x%02X%s\\n", addr, addr == MPU_ADDR ? " (MPU-6050 OK!)" : "");
-      if (addr == MPU_ADDR) found = true;
+      if (addr == MPU_ADDR) foundMpu = true;
     }
   }
-  if (!found) {
-    Serial.println("[LỖI] Không thấy 0x68! Kiểm tra header J8 & +5V.");
+  if (!foundMpu) {
+    Serial.println("[LỖI] Không thấy MPU-6050 tại 0x68! Kiểm tra header J8 & +5V.");
     while (true) delay(500);
   }
 }
@@ -96,19 +145,18 @@ void setup() {
   mpuWriteReg(0x1B, 0x00); // Gyro ±250°/s
   mpuWriteReg(0x1C, 0x00); // Accel ±2g
 
-  Serial.println("[CAL] Giữ xe ĐỨNG YÊN 2s để hiệu chuẩn Gyro...");
-  long sumGx = 0;
+  Serial.println("[CAL] Giữ xe ĐỨNG YÊN 1.6s để hiệu chuẩn Gyro Bias...");
+  double sumG = 0.0;
   for (int i = 0; i < 400; i++) {
     int16_t ax, ay, az, gx, gy, gz;
-    if (mpuReadRaw(ax, ay, az, gx, gy, gz)) sumGx += gx;
+    if (mpuReadRaw(ax, ay, az, gx, gy, gz)) sumG += getGyroRaw(gx, gy);
     delay(4);
   }
-  gyroBiasX = (float)sumGx / 400.0f;
-  Serial.printf("[CAL] Xong! GyroBiasX = %.2f LSB\\n", gyroBiasX);
+  gyroBias = (float)(sumG / 400.0);
+  Serial.printf("[CAL] Xong! GyroBias = %.2f LSB | Axis = %s\\n", gyroBias, USE_X_AXIS ? "X-Z" : "Y-Z");
 
   int16_t ax, ay, az, gx, gy, gz;
-  if (mpuReadRaw(ax, ay, az, gx, gy, gz))
-    pitchFiltered = atan2f((float)ay, (float)az) * 57.29578f;
+  if (mpuReadRaw(ax, ay, az, gx, gy, gz)) pitchFiltered = getAccelDeg(ax, ay, az);
   lastMicros = micros();
 }
 
@@ -120,23 +168,25 @@ void loop() {
 
   int16_t ax, ay, az, gx, gy, gz;
   if (!mpuReadRaw(ax, ay, az, gx, gy, gz)) return;
-  float accelDeg = atan2f((float)ay, (float)az) * 57.29578f;
-  float gyroDps  = ((float)gx - gyroBiasX) / 131.0f;
+  float accelDeg = getAccelDeg(ax, ay, az);
+  float gyroDps  = (getGyroRaw(gx, gy) - gyroBias) / 131.0f;
   pitchFiltered  = COMP_ALPHA * (pitchFiltered + gyroDps * dt) + (1.0f - COMP_ALPHA) * accelDeg;
 
   if (millis() - lastPrintMs >= 50) {
     lastPrintMs = millis();
     Serial.printf("AccelDeg:%.2f,FilteredDeg:%.2f,GyroDps:%.2f\\n", accelDeg, pitchFiltered, gyroDps);
   }
-}`,
+}`;
+    },
   },
   {
     id: 'test-motor',
     badge: 'TEST 02',
+    folder: '02_test_motor_tb6612',
     filename: '02_test_motor_tb6612.ino',
     repoPath: 'code/02_test_motor_tb6612/02_test_motor_tb6612.ino',
-    title: 'Test Cầu H TB6612FNG & 2× GA25-370',
-    subtitle: 'Kiểm tra chiều quay trái/phải · Ramp PWM · Xác minh ngắt STBY (IO16)',
+    title: 'Test Cầu H TB6612FNG & 2× GA25-370 (20kHz PWM)',
+    subtitle: 'PWM siêu âm 20kHz · Tương thích ESP32 Core 2.x & 3.x · Kiểm tra STBY (IO16)',
     pins: [
       { sig: 'PWMA / AIN1 / AIN2', gpio: '25 / 26 / 27', hdr: 'J10 → J6' },
       { sig: 'PWMB / BIN1 / BIN2', gpio: '33 / 14 / 13', hdr: 'J10 → J7' },
@@ -145,62 +195,70 @@ void loop() {
     ],
     explanation: [
       {
-        heading: '1. Chu trình kiểm tra 5 bước an toàn',
-        body: 'Bánh trái quay tiến → Bánh phải quay tiến → Cả 2 bánh tăng tốc PWM 60..200 → Lùi PWM -140 → Test ngắt STBY (IO16 = LOW) để chắc chắn cầu H nhả hoàn toàn khi có lệnh dừng khẩn cấp.',
+        heading: '1. PWM Siêu Âm 20 kHz (Êm tuyệt đối, không rít động cơ)',
+        body: 'Thay vì analogWrite() 1kHz gây tiếng rít lớn ở động cơ GA25-370, code cấu hình LEDC ở 20kHz và tự động tương thích cả ESP32 Arduino Core 2.x (ledcSetup) lẫn Core 3.x (ledcAttach).',
       },
       {
-        heading: '2. Phanh ngắn mạch (Short Brake) & Đảo cực',
-        body: 'Khi pwmVal = 0, code đặt IN1=HIGH, IN2=HIGH giúp bánh dừng dứt khoát không trôi quán tính. Nếu 1 trong 2 bánh quay ngược chiều thực tế, chỉ cần đổi INVERT_LEFT hoặc INVERT_RIGHT thành true.',
+        heading: '2. Chu trình 5 bước kiểm tra an toàn & Đảo chiều',
+        body: 'Test riêng bánh Trái → riêng bánh Phải → Ramp 2 bánh Tiến → Lùi → Test ngắt STBY LOW. Nếu bánh nào quay ngược, bật nút đảo cực bên Mục Run để đồng bộ vào toàn bộ code.',
       },
     ],
     checklist: [
       'AN TOÀN: Kê 2 bánh xe LÊN CAO khỏi mặt bàn trước khi cắm pin 3S vào J1.',
-      'Xác nhận ở bước [1/5] chỉ bánh TRÁI quay tiến, bước [2/5] chỉ bánh PHẢI quay tiến.',
-      'Ở bước [3/5] cả 2 bánh quay cùng chiều đẩy xe tiến về phía trước.',
-      'Ở bước [5/5] khi STBY = LOW, cả 2 bánh PHẢI dừng hoàn toàn dù đang cấp PWM = 180.',
+      'Bước [1/5] chỉ bánh TRÁI quay tiến, bước [2/5] chỉ bánh PHẢI quay tiến.',
+      'Bước [3/5] cả 2 bánh quay cùng chiều tiến êm (không có tiếng rít PWM).',
+      'Bước [5/5] khi STBY = LOW, cả 2 bánh PHẢI dừng hoàn toàn dù cấp PWM = 180.',
     ],
-    code: `/*
- * [TEST 02] KIỂM TRA MẠCH CẦU H TB6612FNG & 2 ĐỘNG CƠ GA25-370
+    generate(hw) {
+      return `/*
+ * =========================================================================
+ * [TEST 02] KIỂM TRA MẠCH CẦU H TB6612FNG & 2 ĐỘNG CƠ GA25-370 (20kHz PWM)
  * Group_2.kicad_pcb Rev H: Kê hở bánh xe khỏi mặt bàn trước khi cắm pin 3S!
+ * =========================================================================
  */
-constexpr int PIN_PWMA = 25, PIN_AIN1 = 26, PIN_AIN2 = 27;
-constexpr int PIN_PWMB = 33, PIN_BIN1 = 14, PIN_BIN2 = 13;
-constexpr int PIN_STBY = 16;
 
-constexpr bool INVERT_LEFT  = false;
-constexpr bool INVERT_RIGHT = false;
+${PWM_HELPER_CPP}
 
-void driveMotorRaw(int in1, int in2, int pwmPin, int pwmVal, bool invert) {
+constexpr int  PIN_PWMA = 25, PIN_AIN1 = 26, PIN_AIN2 = 27;
+constexpr int  PIN_PWMB = 33, PIN_BIN1 = 14, PIN_BIN2 = 13;
+constexpr int  PIN_STBY = 16;
+constexpr bool INVERT_LEFT  = ${hw.invertLeft};
+constexpr bool INVERT_RIGHT = ${hw.invertRight};
+
+void driveMotorRaw(int in1, int in2, int pwmPin, int ch, int pwmVal, bool invert) {
   if (invert) pwmVal = -pwmVal;
   pwmVal = constrain(pwmVal, -255, 255);
   if (pwmVal > 0) {
-    digitalWrite(in1, HIGH); digitalWrite(in2, LOW);  analogWrite(pwmPin, pwmVal);
+    digitalWrite(in1, HIGH); digitalWrite(in2, LOW);  pwmWriteDuty(pwmPin, ch, (uint8_t)pwmVal);
   } else if (pwmVal < 0) {
-    digitalWrite(in1, LOW);  digitalWrite(in2, HIGH); analogWrite(pwmPin, -pwmVal);
+    digitalWrite(in1, LOW);  digitalWrite(in2, HIGH); pwmWriteDuty(pwmPin, ch, (uint8_t)(-pwmVal));
   } else {
-    digitalWrite(in1, HIGH); digitalWrite(in2, HIGH); analogWrite(pwmPin, 0);
+    digitalWrite(in1, HIGH); digitalWrite(in2, HIGH); pwmWriteDuty(pwmPin, ch, 0);
   }
 }
 
 void setMotors(int l, int r) {
-  driveMotorRaw(PIN_AIN1, PIN_AIN2, PIN_PWMA, l, INVERT_LEFT);
-  driveMotorRaw(PIN_BIN1, PIN_BIN2, PIN_PWMB, r, INVERT_RIGHT);
+  driveMotorRaw(PIN_AIN1, PIN_AIN2, PIN_PWMA, CH_LEFT,  l, INVERT_LEFT);
+  driveMotorRaw(PIN_BIN1, PIN_BIN2, PIN_PWMB, CH_RIGHT, r, INVERT_RIGHT);
 }
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT); pinMode(PIN_PWMA, OUTPUT);
-  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT); pinMode(PIN_PWMB, OUTPUT);
+  delay(400);
+  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT);
+  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT);
   pinMode(PIN_STBY, OUTPUT);
+  pwmInitPin(PIN_PWMA, CH_LEFT);
+  pwmInitPin(PIN_PWMB, CH_RIGHT);
   digitalWrite(PIN_STBY, LOW);
   setMotors(0, 0);
   delay(2000);
   digitalWrite(PIN_STBY, HIGH);
-  Serial.println("[STBY] IO16 = HIGH -> Đã bật TB6612FNG.");
+  Serial.println("[STBY] IO16 = HIGH -> Đã bật TB6612FNG (20kHz PWM).");
 }
 
 void loop() {
-  Serial.println("[1/5] Bánh TRÁI (J6) TIẾN (PWM=120)...");
+  Serial.println("\\n[1/5] Bánh TRÁI (J6) TIẾN (PWM=120)...");
   setMotors(120, 0); delay(1500);
 
   Serial.println("[2/5] Bánh PHẢI (J7) TIẾN (PWM=120)...");
@@ -214,16 +272,18 @@ void loop() {
   setMotors(-140, -140); delay(1500);
   setMotors(0, 0); delay(800);
 
-  Serial.println("[5/5] Test STBY LOW (Bánh không được quay!)...");
+  Serial.println("[5/5] Test ngắt STBY (IO16 = LOW) - Bánh phải dừng hẳn...");
   digitalWrite(PIN_STBY, LOW);
   setMotors(180, 180); delay(1500);
   setMotors(0, 0); digitalWrite(PIN_STBY, HIGH);
   delay(2000);
-}`,
+}`;
+    },
   },
   {
     id: 'test-encoder',
     badge: 'TEST 03',
+    folder: '03_test_encoder_full',
     filename: '03_test_encoder_full.ino',
     repoPath: 'code/03_test_encoder_full/03_test_encoder_full.ino',
     title: 'Test Encoder Hall (J6/J7) & Đo RPM',
@@ -236,32 +296,40 @@ void loop() {
     explanation: [
       {
         heading: '1. Giải mã xung vuông góc bằng ngắt phần cứng (IRAM_ATTR)',
-        body: 'Hàm ngắt đặt trong bộ nhớ RAM nhanh (IRAM_ATTR) để không bỏ sót xung ở tốc độ cao. Khi kênh A lên cạnh dương (RISING), trạng thái kênh B quyết định chiều quay (+1 hoặc -1).',
+        body: 'Hàm ngắt đặt trong IRAM giúp bắt kịp 100% xung Hall khi bánh quay nhanh. Kênh A bắt sườn lên (RISING), trạng thái kênh B xác định chiều quay (+1 / -1).',
       },
       {
-        heading: '2. Kiểm tra dấu & CPR thực tế của hộp số GA25-370',
-        body: 'Do 2 động cơ gắn đối xứng nhau trên khung xe, một bên thường mang dấu ngược lại (ENC_R_SIGN = -1). Gửi ký tự "m" trên Serial để chạy thử motor PWM=100 và xác nhận cả 2 bên cùng đếm dương, gửi "z" để xóa về 0.',
+        heading: '2. Kiểm tra CPR & Dấu vận tốc ngay trên Web Serial',
+        body: 'Quay tay 1 vòng bánh để kiểm tra số xung CPR thực tế (mặc định 374), sau đó gửi "m" qua Serial để chạy thử motor ở PWM=100 xem cả 2 bánh có cùng đếm DƯƠNG (+) hay không.',
       },
     ],
     checklist: [
-      'Quay tay đúng 1 vòng bánh trái → kiểm tra Ticks L tăng khoảng ~374 (cập nhật ENCODER_CPR nếu khác).',
-      'Quay tay bánh phải theo chiều TIẾN → xác nhận Ticks R cũng tăng DƯƠNG (+).',
-      'Gửi "m" qua Serial Monitor để chạy chậm PWM=100: xem RPM hai bánh có gần bằng nhau không.',
-      'Xác nhận Speed (m/s) khớp với chiều quay thực tế của bánh xe 68mm.',
+      'Quay tay đúng 1 vòng bánh trái → kiểm tra Ticks L (cập nhật ô CPR bên Mục Run nếu khác 374).',
+      'Quay tay bánh phải theo chiều TIẾN → xác nhận Ticks R tăng DƯƠNG (+).',
+      'Gửi "m" qua Web Serial / Serial Monitor để chạy chậm PWM=100 kiểm tra RPM 2 bánh cân nhau.',
+      'Gửi "z" để kiểm tra reset bộ đếm về 0.',
     ],
-    code: `/*
- * [TEST 03] KIỂM TRA ENCODER HALL (J6/J7) & ĐO TỐC ĐỘ
+    generate(hw) {
+      return `/*
+ * =========================================================================
+ * [TEST 03] KIỂM TRA ENCODER HALL (J6/J7) & ĐO RPM / VẬN TỐC (20kHz PWM)
  * Gửi 'm' qua Serial để BẬT/TẮT motor PWM=100 | Gửi 'z' để reset ticks = 0
+ * =========================================================================
  */
+
+${PWM_HELPER_CPP}
+
 constexpr int PIN_ENC_LA = 18, PIN_ENC_LB = 19;
 constexpr int PIN_ENC_RA = 23, PIN_ENC_RB = 17;
 constexpr int PIN_PWMA = 25, PIN_AIN1 = 26, PIN_AIN2 = 27;
 constexpr int PIN_PWMB = 33, PIN_BIN1 = 14, PIN_BIN2 = 13, PIN_STBY = 16;
 
 constexpr float WHEEL_RADIUS_M = 0.034f; // 68mm OD
-constexpr float ENCODER_CPR    = 374.0f;
-constexpr int ENC_L_SIGN =  1;
-constexpr int ENC_R_SIGN = -1;
+constexpr float ENCODER_CPR    = ${hw.encoderCPR}.0f;
+constexpr bool  INVERT_LEFT    = ${hw.invertLeft};
+constexpr bool  INVERT_RIGHT   = ${hw.invertRight};
+constexpr int   ENC_L_SIGN     = ${hw.encLSign >= 0 ? ' 1' : '-1'};
+constexpr int   ENC_R_SIGN     = ${hw.encRSign >= 0 ? ' 1' : '-1'};
 
 volatile long encLeft = 0, encRight = 0;
 long prevL = 0, prevR = 0;
@@ -271,6 +339,15 @@ bool motorOn = false;
 void IRAM_ATTR isrEncL() { encLeft  += (digitalRead(PIN_ENC_LB) == HIGH ? 1 : -1) * ENC_L_SIGN; }
 void IRAM_ATTR isrEncR() { encRight += (digitalRead(PIN_ENC_RB) == HIGH ? 1 : -1) * ENC_R_SIGN; }
 
+void setDrive(int pwm) {
+  int l = INVERT_LEFT ? -pwm : pwm;
+  int r = INVERT_RIGHT ? -pwm : pwm;
+  digitalWrite(PIN_AIN1, l >= 0 ? HIGH : LOW); digitalWrite(PIN_AIN2, l >= 0 ? LOW : HIGH);
+  digitalWrite(PIN_BIN1, r >= 0 ? HIGH : LOW); digitalWrite(PIN_BIN2, r >= 0 ? LOW : HIGH);
+  pwmWriteDuty(PIN_PWMA, CH_LEFT,  (uint8_t)abs(l));
+  pwmWriteDuty(PIN_PWMB, CH_RIGHT, (uint8_t)abs(r));
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_ENC_LA, INPUT_PULLUP); pinMode(PIN_ENC_LB, INPUT_PULLUP);
@@ -278,9 +355,13 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_LA), isrEncL, RISING);
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_RA), isrEncR, RISING);
 
-  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT); pinMode(PIN_PWMA, OUTPUT);
-  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT); pinMode(PIN_PWMB, OUTPUT);
-  pinMode(PIN_STBY, OUTPUT); digitalWrite(PIN_STBY, LOW);
+  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT);
+  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT);
+  pinMode(PIN_STBY, OUTPUT);
+  pwmInitPin(PIN_PWMA, CH_LEFT);
+  pwmInitPin(PIN_PWMB, CH_RIGHT);
+  digitalWrite(PIN_STBY, LOW);
+  setDrive(0);
   Serial.println("[ENC] Quay bánh hoặc gửi 'm' (motor) / 'z' (zero).");
   lastReportMs = millis();
 }
@@ -288,12 +369,12 @@ void setup() {
 void loop() {
   if (Serial.available()) {
     char c = toupper(Serial.read());
-    if (c == 'Z') { noInterrupts(); encLeft = encRight = 0; interrupts(); prevL = prevR = 0; }
+    if (c == 'Z') { noInterrupts(); encLeft = encRight = 0; interrupts(); prevL = prevR = 0; Serial.println("[ENC] Reset = 0"); }
     if (c == 'M') {
       motorOn = !motorOn;
       digitalWrite(PIN_STBY, motorOn ? HIGH : LOW);
-      digitalWrite(PIN_AIN1, HIGH); digitalWrite(PIN_AIN2, LOW); analogWrite(PIN_PWMA, motorOn ? 100 : 0);
-      digitalWrite(PIN_BIN1, HIGH); digitalWrite(PIN_BIN2, LOW); analogWrite(PIN_PWMB, motorOn ? 100 : 0);
+      setDrive(motorOn ? 100 : 0);
+      Serial.println(motorOn ? "[MOTOR] ON (PWM=100)" : "[MOTOR] OFF");
     }
   }
   if (millis() - lastReportMs >= 200) {
@@ -306,21 +387,24 @@ void loop() {
     float vel  = (((dL + dR) * 0.5f) / ENCODER_CPR) * (2.0f * PI * WHEEL_RADIUS_M) / dt;
     Serial.printf("Ticks[L:%6ld | R:%6ld] RPM[L:%6.1f | R:%6.1f] Speed:%+.3f m/s\\n", cL, cR, rpmL, rpmR, vel);
   }
-}`,
+}`;
+    },
   },
 ];
 
-export function generateRunFirmware(params) {
+export function generateRunFirmware(params, hw = DEFAULT_HW_CONFIG) {
   return `/*
  * =========================================================================
- * [RUN 04] FIRMWARE CHẠY CHÍNH THỨC — XE TỰ CÂN BẰNG CASCADED PID
- * Tự động đồng bộ thông số PID từ BKU Group 2 Simulator (PCB Rev H)
+ * [RUN 04] FIRMWARE CHẠY CHÍNH THỨC — XE TỰ CÂN BẰNG CASCADED PID 200Hz
+ * Tự động đồng bộ PID & Hiệu chuẩn phần cứng từ BKU Group 2 Workbench
+ * Board: NodeMCU-32S / ESP32 Dev Module | Baud: 115200 | PWM: 20 kHz
  * =========================================================================
- * Lệnh tinh chỉnh nóng qua Serial Monitor (115200 baud):
- *   P34.0 | I45.0 | D2.1 | V4.5 | T0.0 | F0.25 (tiến) | S (dừng) | ? (xem PID)
+ * Lệnh tinh chỉnh nóng qua Serial / Web Serial (115200 baud):
+ *   P${params.kp.toFixed(1)} | I${params.ki.toFixed(1)} | D${params.kd.toFixed(2)} | V${params.kvp.toFixed(1)} | T${params.setpointTrimDeg.toFixed(1)} | F0.25 | S | ?
  */
 
 #include <Wire.h>
+${PWM_HELPER_CPP}
 
 // --- CHÂN GPIO CHÍNH XÁC TỪ Group_2.kicad_pcb (REV H) ---
 constexpr int PIN_PWMA   = 25, PIN_AIN1 = 26, PIN_AIN2 = 27;
@@ -331,19 +415,19 @@ constexpr uint8_t MPU_ADDR = 0x68;
 constexpr int PIN_ENC_LA = 18, PIN_ENC_LB = 19;
 constexpr int PIN_ENC_RA = 23, PIN_ENC_RB = 17;
 
-// Chỉnh lại theo kết quả Test 02 & Test 03
-constexpr bool INVERT_LEFT  = false;
-constexpr bool INVERT_RIGHT = false;
-constexpr int  ENC_L_SIGN   =  1;
-constexpr int  ENC_R_SIGN   = -1;
-
+// --- HIỆU CHUẨN PHẦN CỨNG (Đồng bộ từ Bảng Cấu Hình) ---
+constexpr bool  USE_X_AXIS      = ${hw.useXAxis};
+constexpr bool  INVERT_LEFT     = ${hw.invertLeft};
+constexpr bool  INVERT_RIGHT    = ${hw.invertRight};
+constexpr int   ENC_L_SIGN      = ${hw.encLSign >= 0 ? ' 1' : '-1'};
+constexpr int   ENC_R_SIGN      = ${hw.encRSign >= 0 ? ' 1' : '-1'};
 constexpr float WHEEL_RADIUS_M  = ${params.wheelRadius.toFixed(3)}f; // 68mm OD
-constexpr float ENCODER_CPR     = ${params.encoderCPR}.0f;
-constexpr int   PWM_DEADZONE    = ${Math.max(8, Math.round(params.pwmDeadzone * 255))};
-constexpr float FALL_CUTOFF_DEG = 45.0f;
+constexpr float ENCODER_CPR     = ${hw.encoderCPR}.0f;
+constexpr int   PWM_DEADZONE    = ${hw.pwmDeadzone};
+constexpr float FALL_CUTOFF_DEG = ${hw.fallCutoffDeg}.0f;
 constexpr uint32_t LOOP_US      = 5000; // 200 Hz
 
-// --- THÔNG SỐ PID ĐÃ TUNE TỪ SIMULATOR ---
+// --- THÔNG SỐ PID NỐI TẦNG ĐÃ TUNE TỪ SIMULATOR ---
 float kpAngle   = ${params.kp.toFixed(2)}f;
 float kiAngle   = ${params.ki.toFixed(2)}f;
 float kdAngle   = ${params.kd.toFixed(2)}f;
@@ -355,7 +439,7 @@ float targetSpeedMs = 0.0f;
 
 volatile long encLeft = 0, encRight = 0;
 long prevEncAvg = 0;
-float gyroBiasX = 0.0f, estAngleDeg = 0.0f, velFiltered = 0.0f;
+float gyroBias = 0.0f, estAngleDeg = 0.0f, velFiltered = 0.0f;
 float angleIntegral = 0.0f, velIntegral = 0.0f;
 bool fallen = false;
 uint32_t lastMicros = 0, lastLogMs = 0;
@@ -368,57 +452,65 @@ bool mpuWrite(uint8_t reg, uint8_t val) {
   return Wire.endTransmission() == 0;
 }
 
-bool mpuRead(int16_t &ax, int16_t &ay, int16_t &az, int16_t &gx) {
+bool mpuRead(int16_t &ax, int16_t &ay, int16_t &az, int16_t &gx, int16_t &gy) {
   Wire.beginTransmission(MPU_ADDR); Wire.write(0x3B);
   if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(MPU_ADDR, (uint8_t)10, (uint8_t)true) != 10) return false;
+  if (Wire.requestFrom(MPU_ADDR, (uint8_t)12, (uint8_t)true) != 12) return false;
   ax = (Wire.read() << 8) | Wire.read();
   ay = (Wire.read() << 8) | Wire.read();
   az = (Wire.read() << 8) | Wire.read();
   Wire.read(); Wire.read();
   gx = (Wire.read() << 8) | Wire.read();
+  gy = (Wire.read() << 8) | Wire.read();
   return true;
 }
 
-void setSingleMotor(int in1, int in2, int pwmPin, int val, bool invert) {
+void setSingleMotor(int in1, int in2, int pwmPin, int ch, int val, bool invert) {
   if (invert) val = -val;
   val = constrain(val, -255, 255);
   int mag = abs(val);
   if (mag > 0 && mag < PWM_DEADZONE) mag = PWM_DEADZONE;
-  if (val > 0)      { digitalWrite(in1, HIGH); digitalWrite(in2, LOW);  analogWrite(pwmPin, mag); }
-  else if (val < 0) { digitalWrite(in1, LOW);  digitalWrite(in2, HIGH); analogWrite(pwmPin, mag); }
-  else              { digitalWrite(in1, HIGH); digitalWrite(in2, HIGH); analogWrite(pwmPin, 0);   }
+  if (val > 0)      { digitalWrite(in1, HIGH); digitalWrite(in2, LOW);  pwmWriteDuty(pwmPin, ch, (uint8_t)mag); }
+  else if (val < 0) { digitalWrite(in1, LOW);  digitalWrite(in2, HIGH); pwmWriteDuty(pwmPin, ch, (uint8_t)mag); }
+  else              { digitalWrite(in1, HIGH); digitalWrite(in2, HIGH); pwmWriteDuty(pwmPin, ch, 0); }
 }
 
 void setMotors(int pwmCmd) {
-  setSingleMotor(PIN_AIN1, PIN_AIN2, PIN_PWMA, pwmCmd, INVERT_LEFT);
-  setSingleMotor(PIN_BIN1, PIN_BIN2, PIN_PWMB, pwmCmd, INVERT_RIGHT);
+  setSingleMotor(PIN_AIN1, PIN_AIN2, PIN_PWMA, CH_LEFT,  pwmCmd, INVERT_LEFT);
+  setSingleMotor(PIN_BIN1, PIN_BIN2, PIN_PWMB, CH_RIGHT, pwmCmd, INVERT_RIGHT);
 }
 
 void handleSerialTuning() {
-  if (!Serial.available()) return;
-  char cmd = toupper(Serial.read());
-  if (cmd == '?') {
-    Serial.printf("[PID] Kp=%.2f Ki=%.2f Kd=%.2f | KvP=%.2f KvI=%.2f | Trim=%.2f\\n",
-                  kpAngle, kiAngle, kdAngle, kpVel, kiVel, trimDeg);
-    return;
+  while (Serial.available()) {
+    char cmd = toupper(Serial.read());
+    if (cmd == '\\n' || cmd == '\\r' || cmd == ' ') continue;
+    if (cmd == '?') {
+      Serial.printf("[PID] Kp=%.2f Ki=%.2f Kd=%.2f | KvP=%.2f KvI=%.2f | Trim=%.2f | Spd=%.2f\\n",
+                    kpAngle, kiAngle, kdAngle, kpVel, kiVel, trimDeg, targetSpeedMs);
+      continue;
+    }
+    if (cmd == 'S') { targetSpeedMs = 0.0f; Serial.println("[CMD] Dừng xe."); continue; }
+    float val = Serial.parseFloat();
+    if (cmd == 'P') kpAngle = val;
+    else if (cmd == 'I') kiAngle = val;
+    else if (cmd == 'D') kdAngle = val;
+    else if (cmd == 'V') kpVel = val;
+    else if (cmd == 'T') trimDeg = val;
+    else if (cmd == 'F') targetSpeedMs = constrain(val, -0.6f, 0.6f);
+    else continue;
+    Serial.printf("[OK] %c = %.2f\\n", cmd, val);
   }
-  if (cmd == 'S') { targetSpeedMs = 0.0f; return; }
-  float val = Serial.parseFloat();
-  if (cmd == 'P') kpAngle = val;
-  else if (cmd == 'I') kiAngle = val;
-  else if (cmd == 'D') kdAngle = val;
-  else if (cmd == 'V') kpVel = val;
-  else if (cmd == 'T') trimDeg = val;
-  else if (cmd == 'F') targetSpeedMs = constrain(val, -0.6f, 0.6f);
 }
 
 void setup() {
   Serial.begin(115200);
   Wire.begin(PIN_SDA, PIN_SCL); Wire.setClock(400000);
-  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT); pinMode(PIN_PWMA, OUTPUT);
-  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT); pinMode(PIN_PWMB, OUTPUT);
-  pinMode(PIN_STBY, OUTPUT); digitalWrite(PIN_STBY, LOW); setMotors(0);
+  pinMode(PIN_AIN1, OUTPUT); pinMode(PIN_AIN2, OUTPUT);
+  pinMode(PIN_BIN1, OUTPUT); pinMode(PIN_BIN2, OUTPUT);
+  pinMode(PIN_STBY, OUTPUT);
+  pwmInitPin(PIN_PWMA, CH_LEFT);
+  pwmInitPin(PIN_PWMB, CH_RIGHT);
+  digitalWrite(PIN_STBY, LOW); setMotors(0);
 
   pinMode(PIN_ENC_LA, INPUT_PULLUP); pinMode(PIN_ENC_LB, INPUT_PULLUP);
   pinMode(PIN_ENC_RA, INPUT_PULLUP); pinMode(PIN_ENC_RB, INPUT_PULLUP);
@@ -426,17 +518,19 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_RA), isrEncR, RISING);
 
   mpuWrite(0x6B, 0x00); mpuWrite(0x1A, 0x03); mpuWrite(0x1B, 0x00); mpuWrite(0x1C, 0x00);
-  long sumGx = 0;
+  double sumG = 0.0;
   for (int i = 0; i < 300; i++) {
-    int16_t ax, ay, az, gx;
-    if (mpuRead(ax, ay, az, gx)) sumGx += gx;
+    int16_t ax, ay, az, gx, gy;
+    if (mpuRead(ax, ay, az, gx, gy)) sumG += USE_X_AXIS ? gy : gx;
     delay(4);
   }
-  gyroBiasX = (float)sumGx / 300.0f;
-  int16_t ax, ay, az, gx;
-  if (mpuRead(ax, ay, az, gx)) estAngleDeg = atan2f((float)ay, (float)az) * 57.29578f;
+  gyroBias = (float)(sumG / 300.0);
+  int16_t ax, ay, az, gx, gy;
+  if (mpuRead(ax, ay, az, gx, gy))
+    estAngleDeg = (USE_X_AXIS ? atan2f((float)ax, (float)az) : atan2f((float)ay, (float)az)) * 57.29578f;
 
   digitalWrite(PIN_STBY, HIGH);
+  Serial.println("[RUN] Xe tự cân bằng SẴN SÀNG (20kHz PWM · 200Hz PID).");
   lastMicros = micros();
 }
 
@@ -447,10 +541,10 @@ void loop() {
   float dt = (now - lastMicros) * 1e-6f;
   lastMicros = now;
 
-  int16_t ax, ay, az, gx;
-  if (!mpuRead(ax, ay, az, gx)) return;
-  float accelDeg = atan2f((float)ay, (float)az) * 57.29578f;
-  float gyroDps  = ((float)gx - gyroBiasX) / 131.0f;
+  int16_t ax, ay, az, gx, gy;
+  if (!mpuRead(ax, ay, az, gx, gy)) return;
+  float accelDeg = (USE_X_AXIS ? atan2f((float)ax, (float)az) : atan2f((float)ay, (float)az)) * 57.29578f;
+  float gyroDps  = ((USE_X_AXIS ? (float)gy : (float)gx) - gyroBias) / 131.0f;
   estAngleDeg = compAlpha * (estAngleDeg + gyroDps * dt) + (1.0f - compAlpha) * accelDeg;
 
   if (fabsf(estAngleDeg) > FALL_CUTOFF_DEG) {
@@ -480,4 +574,36 @@ void loop() {
                   estAngleDeg, targetAngle, velFiltered, constrain((int)pwmOut, -255, 255));
   }
 }`;
+}
+
+export function generateFirmwarePackFiles(params, hw) {
+  const files = TEST_SKETCH_META.map((s) => ({
+    name: `${s.folder}/${s.filename}`,
+    content: s.generate(hw),
+  }));
+  files.push({
+    name: '04_run_balance_bot/04_run_balance_bot.ino',
+    content: generateRunFirmware(params, hw),
+  });
+  files.push({
+    name: 'README.md',
+    content: `# BKU Group 2 — Gói Code ESP32 Sẵn Sàng Nạp (PCB Rev H)
+
+- **Board Arduino IDE**: \`NodeMCU-32S\` (hoặc \`ESP32 Dev Module\`)
+- **Tốc độ Serial**: \`115200 baud\`
+- **Thư viện ngoài**: **Không cần cài thêm** (chỉ dùng \`Wire.h\` có sẵn của ESP32 Core 2.x / 3.x)
+- **Tần số PWM**: \`20 kHz\` siêu âm (chống rít động cơ GA25-370)
+
+## Thứ tự nạp khuyến nghị
+1. \`01_test_mpu_angle/01_test_mpu_angle.ino\` — Test I2C 0x68 & góc nghiêng (chỉ cắm USB)
+2. \`02_test_motor_tb6612/02_test_motor_tb6612.ino\` — Test chiều quay 2 bánh & STBY (kê bánh hở khỏi bàn!)
+3. \`03_test_encoder_full/03_test_encoder_full.ino\` — Test Encoder Hall, CPR & tốc độ (gửi \`m\` / \`z\`)
+4. \`04_run_balance_bot/04_run_balance_bot.ino\` — Firmware chạy chính thức (Cascaded PID 200Hz)
+
+## Cấu hình đã đóng gói trong bộ code này
+- PID: \`Kp=${params.kp.toFixed(2)}\`, \`Ki=${params.ki.toFixed(2)}\`, \`Kd=${params.kd.toFixed(2)}\`, \`Kv_p=${params.kvp.toFixed(2)}\`, \`Trim=${params.setpointTrimDeg.toFixed(2)}°\`
+- Hardware: \`USE_X_AXIS=${hw.useXAxis}\`, \`INVERT_LEFT=${hw.invertLeft}\`, \`INVERT_RIGHT=${hw.invertRight}\`, \`ENC_L_SIGN=${hw.encLSign}\`, \`ENC_R_SIGN=${hw.encRSign}\`, \`CPR=${hw.encoderCPR}\`, \`DEADZONE=${hw.pwmDeadzone}\`
+`,
+  });
+  return files;
 }

@@ -115,7 +115,7 @@
 
             <!-- Minimal Architectural Top-Left Readout -->
             <div class="stage-hud-tl">
-              <span class="stage-tag">RK4 500HZ // PID 200HZ // GA25-370 · 68MM</span>
+              <span id="stageSysTag" class="stage-tag">RK4 500HZ // PID 200HZ // 60 FPS</span>
               <div id="stagePitchBig" class="stage-pitch-big">+0.00°</div>
               <div class="stage-sub-metrics">
                 <span id="stageEst">IMU: +0.00°</span>
@@ -152,6 +152,12 @@
               <button id="btnDriveLeft" class="dock-btn" type="button" title="Chạy lùi (Phím A / ←)">← A</button>
               <button id="btnDriveStop" class="dock-btn active" type="button" title="Giữ vị trí (Space)">HOLD</button>
               <button id="btnDriveRight" class="dock-btn" type="button" title="Chạy tiến (Phím D / →)">D →</button>
+
+              <span class="dock-divider" aria-hidden="true"></span>
+
+              <button class="dock-btn" data-speed="0.25" type="button" title="Chạy chậm 0.25x để soi dao động PID">0.25×</button>
+              <button class="dock-btn" data-speed="0.5" type="button" title="Chạy chậm 0.5x">0.5×</button>
+              <button class="dock-btn active" data-speed="1" type="button" title="Tốc độ thời gian thực 1x">1×</button>
 
               <span class="dock-divider" aria-hidden="true"></span>
 
@@ -403,9 +409,16 @@
           </div>
 
           <div class="studio-doc-scroll">
+            <div class="flash-spec-bar">
+              <span>BOARD: <strong>NodeMCU-32S</strong></span>
+              <span>CORE: <strong>2.x / 3.x</strong></span>
+              <span>PWM: <strong>20kHz</strong></span>
+              <span>LIBS: <strong>Wire.h only</strong></span>
+            </div>
+
             <div>
               <h2 id="testDocTitle" class="doc-title">Test Cảm Biến Góc GY-521 (MPU-6050)</h2>
-              <p id="testDocSub" class="doc-sub">I2C Scanner 0x68 · Hiệu chuẩn Gyro Bias · Lọc Complementary 200Hz</p>
+              <p id="testDocSub" class="doc-sub">I2C Scanner 0x68 · Tự hiệu chuẩn Gyro Bias · Lọc Complementary 200Hz</p>
             </div>
 
             <div class="doc-section">
@@ -422,7 +435,7 @@
             </div>
 
             <div class="doc-section">
-              <h3>CHECKLIST KIỂM TRA THỰC TẾ</h3>
+              <h3>CHECKLIST KIỂM TRA THỰC TẾ (TỰ LƯU)</h3>
               <ul id="testDocChecklist" class="checklist"></ul>
             </div>
           </div>
@@ -431,13 +444,34 @@
         <div class="studio-code-pane">
           <div class="studio-code-bar">
             <span id="testCodePath" class="pane-title">code/01_test_mpu_angle/01_test_mpu_angle.ino</span>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button id="btnCopyTestCode" class="btn solid-white xs" type="button">Copy Code</button>
               <button id="btnDownloadTestCode" class="btn xs" type="button">Download .ino</button>
+              <button id="btnDownloadZipTest" class="btn accent xs" type="button" title="Tải trọn bộ 4 thư mục code .ino + README">Tải Trọn Bộ (.ZIP)</button>
             </div>
           </div>
           <div class="studio-code-scroll">
             <pre id="testCodePreview" class="code-block"></pre>
+          </div>
+
+          <!-- Built-in USB Web Serial Console (Test Mode) -->
+          <div id="serialDrawerTest" class="serial-drawer">
+            <div class="serial-bar">
+              <span id="serialStatusTest" class="serial-status">USB SERIAL (115200) · CHƯA KẾT NỐI</span>
+              <div style="display:flex;gap:5px;">
+                <button class="btn xs mono btn-serial-toggle" type="button">Mở Console</button>
+                <button class="btn accent xs mono btn-serial-connect" type="button">Kết nối USB ESP32</button>
+              </div>
+            </div>
+            <div class="serial-body">
+              <div id="serialLogTest" class="serial-log">Cắm cáp USB NodeMCU-32S (Chrome/Edge) rồi bấm "Kết nối USB ESP32" để xem log Test 01/02/03 trực tiếp...</div>
+              <div class="serial-input-row">
+                <input id="serialInputTest" class="serial-input" type="text" placeholder="Gửi lệnh xuống ESP32 (vd: m, z)..." />
+                <button class="btn xs mono" data-serial-cmd="m" type="button">m (Motor)</button>
+                <button class="btn xs mono" data-serial-cmd="z" type="button">z (Zero)</button>
+                <button class="btn xs mono btn-serial-clear" type="button">Clear</button>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -446,16 +480,18 @@
       <section id="runView" class="studio-view" aria-label="Mục Run firmware chạy chính thức xe tự cân bằng">
         <div class="studio-sidebar">
           <div class="pane-bar" style="height:38px;">
-            <span class="pane-title">RUN 04 · PRODUCTION FIRMWARE (CASCADED PID 200HZ)</span>
+            <span class="pane-title">RUN 04 · PRODUCTION FIRMWARE (20KHZ PWM · 200HZ PID)</span>
           </div>
           <div class="studio-doc-scroll">
-            <div>
-              <h2 class="doc-title">Firmware Chạy Chính Thức (ESP32)</h2>
-              <p class="doc-sub">Tự động đồng bộ thông số PID bạn vừa tune bên Simulator · Không cần thư viện ngoài (chỉ dùng Wire.h).</p>
+            <div class="flash-spec-bar">
+              <span>BOARD: <strong>NodeMCU-32S</strong></span>
+              <span>CORE: <strong>2.x / 3.x</strong></span>
+              <span>PWM: <strong>20kHz Silent</strong></span>
+              <span>LIBS: <strong>Wire.h only</strong></span>
             </div>
 
-            <div class="doc-section">
-              <h3>THÔNG SỐ ĐANG ĐỒNG BỘ TỪ SIMULATOR</h3>
+            <div class="doc-section" style="border-top:none;padding-top:0;">
+              <h3>PID ĐANG ĐỒNG BỘ TỪ SIMULATOR</h3>
               <div class="pid-sync-grid">
                 <div class="pid-sync-cell"><span>KP ANGLE</span><strong id="runSyncKp">34.00</strong></div>
                 <div class="pid-sync-cell"><span>KI ANGLE</span><strong id="runSyncKi">45.00</strong></div>
@@ -467,28 +503,39 @@
             </div>
 
             <div class="doc-section">
-              <h3>KIẾN TRÚC ĐIỀU KHIỂN &amp; AN TOÀN</h3>
-              <div class="doc-item">
-                <strong>1. PID 2 vòng nối tầng (Cascaded PID)</strong>
-                <p>Vòng ngoài đọc tốc độ trung bình từ 2 Encoder Hall (J6/J7) tính góc nghiêng mục tiêu (±10°) giúp xe đứng im không trôi; vòng trong dùng góc lọc Complementary (α=0.98) xuất PWM bù vùng chết cho TB6612FNG.</p>
+              <h3>HIỆU CHUẨN PHẦN CỨNG (ĐỒNG BỘ THẲNG VÀO CODE .INO)</h3>
+              <div class="hw-cal-grid">
+                <button id="hwUseXAxis" class="hw-cal-btn" type="button"><span>Trục IMU</span><strong>Y-Z</strong></button>
+                <button id="hwInvLeft" class="hw-cal-btn" type="button"><span>Motor Trái</span><strong>NORMAL</strong></button>
+                <button id="hwInvRight" class="hw-cal-btn" type="button"><span>Motor Phải</span><strong>NORMAL</strong></button>
+                <button id="hwEncLSign" class="hw-cal-btn" type="button"><span>Encoder Trái</span><strong>+1</strong></button>
+                <button id="hwEncRSign" class="hw-cal-btn on" type="button"><span>Encoder Phải</span><strong>-1</strong></button>
               </div>
-              <div class="doc-item">
-                <strong>2. Bảo vệ ngắt khẩn cấp (Fall Cutoff &gt; 45°)</strong>
-                <p>Khi xe ngã vượt 45°, ESP32 tự kéo STBY (IO16) xuống LOW, xóa tích phân chống giật bánh; khi dựng xe thẳng lại dưới 8° tự kích hoạt lại.</p>
+              <div class="hw-num-row">
+                <label class="hw-num-field"><span>CPR</span><input id="hwCpr" type="number" min="100" max="2000" step="1" value="374" /></label>
+                <label class="hw-num-field"><span>Deadzone</span><input id="hwDeadzone" type="number" min="0" max="50" step="1" value="12" /></label>
               </div>
             </div>
 
             <div class="doc-section">
-              <h3>LỆNH TUNE PID NÓNG QUA USB SERIAL (115200 BAUD)</h3>
+              <h3>LỆNH TUNE NÓNG QUA USB SERIAL (CLICK ĐỂ GỬI NHANH)</h3>
               <div class="cmd-grid">
-                <div class="cmd-chip"><code>P34.0</code>Đổi Kp góc</div>
-                <div class="cmd-chip"><code>I45.0</code>Đổi Ki góc</div>
-                <div class="cmd-chip"><code>D2.1</code>Đổi Kd góc</div>
-                <div class="cmd-chip"><code>V4.5</code>Đổi Kv_p Encoder</div>
-                <div class="cmd-chip"><code>T-0.5</code>Chỉnh góc Trim</div>
-                <div class="cmd-chip"><code>F0.25</code>Chạy tiến 0.25 m/s</div>
-                <div class="cmd-chip"><code>S</code>Dừng giữ thăng bằng</div>
-                <div class="cmd-chip"><code>?</code>Xem thông số hiện tại</div>
+                <button class="cmd-chip" data-serial-cmd="?" type="button"><code>?</code>Xem thông số PID</button>
+                <button class="cmd-chip" data-serial-cmd="S" type="button"><code>S</code>Dừng giữ thăng bằng</button>
+                <button class="cmd-chip" data-serial-cmd="F0.25" type="button"><code>F0.25</code>Chạy tiến 0.25 m/s</button>
+                <button class="cmd-chip" data-serial-cmd="F-0.25" type="button"><code>F-0.25</code>Chạy lùi -0.25 m/s</button>
+              </div>
+            </div>
+
+            <div class="doc-section">
+              <h3>KIẾN TRÚC ĐIỀU KHIỂN &amp; AN TOÀN</h3>
+              <div class="doc-item">
+                <strong>1. Cascaded PID 200Hz + 20kHz Ultrasonic PWM</strong>
+                <p>Vòng ngoài (Encoder J6/J7) giữ xe đứng im không trôi; vòng trong (IMU 0x68) điều khiển PWM 20kHz siêu êm tương thích cả ESP32 Arduino Core 2.x và 3.x.</p>
+              </div>
+              <div class="doc-item">
+                <strong>2. Bảo vệ ngắt khẩn cấp (&gt; 45°)</strong>
+                <p>Khi xe ngã vượt 45°, ESP32 tự kéo STBY (IO16) xuống LOW và xóa tích phân; dựng thẳng lại &lt; 8° tự kích hoạt lại.</p>
               </div>
             </div>
           </div>
@@ -497,33 +544,37 @@
         <div class="studio-code-pane">
           <div class="studio-code-bar">
             <span class="pane-title">code/04_run_balance_bot/04_run_balance_bot.ino</span>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button id="btnCopyRunCode" class="btn solid-white xs" type="button">Copy Code</button>
               <button id="btnDownloadRunCode" class="btn xs" type="button">Download .ino</button>
+              <button id="btnDownloadZipRun" class="btn accent xs" type="button">Tải Trọn Bộ (.ZIP)</button>
+              <button id="btnPushPidSerial" class="btn xs mono" type="button" title="Gửi bộ Kp/Ki/Kd/Kv_p/Trim hiện tại xuống ESP32 qua USB Serial">Gửi PID → USB</button>
             </div>
           </div>
           <div class="studio-code-scroll">
             <pre id="runCodePreview" class="code-block"></pre>
           </div>
+
+          <!-- Built-in USB Web Serial Console (Run Mode) -->
+          <div id="serialDrawerRun" class="serial-drawer">
+            <div class="serial-bar">
+              <span id="serialStatusRun" class="serial-status">USB SERIAL (115200) · CHƯA KẾT NỐI</span>
+              <div style="display:flex;gap:5px;">
+                <button class="btn xs mono btn-serial-toggle" type="button">Mở Console</button>
+                <button class="btn accent xs mono btn-serial-connect" type="button">Kết nối USB ESP32</button>
+              </div>
+            </div>
+            <div class="serial-body">
+              <div id="serialLogRun" class="serial-log">Kết nối USB ESP32 để xem Pitch/PWM thực tế và bấm "Gửi PID → USB" để tune nóng không cần nạp lại...</div>
+              <div class="serial-input-row">
+                <input id="serialInputRun" class="serial-input" type="text" placeholder="Nhập lệnh (vd: P34.0, D2.1, T-0.5, ?) rồi nhấn Enter..." />
+                <button class="btn xs mono" data-serial-cmd="?" type="button">?</button>
+                <button class="btn xs mono btn-serial-clear" type="button">Clear</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
-    </div>
-  </div>
-
-  <!-- ESP32 FIRMWARE EXPORT MODAL -->
-  <div id="codeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal">
-      <div class="modal-head">
-        <h2 id="modalTitle" class="modal-title mono">Group2_BalanceBot.ino — ESP32 Firmware (PCB Rev H)</h2>
-        <div style="display:flex;gap:6px;">
-          <button id="btnCopyCode" class="btn solid-white xs" type="button">Copy Code</button>
-          <button id="btnDownloadCode" class="btn xs" type="button">Download .ino</button>
-          <button id="btnCloseModal" class="btn xs" type="button" aria-label="Đóng cửa sổ">ESC</button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <pre id="codePreview" class="code-block"></pre>
-      </div>
     </div>
   </div>
 

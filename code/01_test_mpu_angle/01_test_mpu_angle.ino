@@ -10,25 +10,23 @@
  *   - J8 Pin 4: I2C_SDA  -> ESP32 GPIO 21
  *   - J8 Pin 7: GND      -> AD0 (cố định địa chỉ I2C = 0x68)
  *
- * Mục tiêu test:
- *   1. Quét bus I2C xác nhận phát hiện được MPU-6050 ở 0x68.
- *   2. Hiệu chuẩn độ lệch tĩnh (Gyro Bias) trong 2 giây đầu khi đặt xe đứng yên.
- *   3. In góc thô từ Accelerometer, vận tốc góc Gyro (°/s), và góc lọc
- *      Complementary (°) để kiểm tra trên Serial Monitor / Serial Plotter.
- *
- * LƯU Ý AN TOÀN: Không cần cắm nguồn pin 3S (J1), chỉ cần cắm cáp USB vào ESP32.
+ * Board Arduino IDE: NodeMCU-32S / ESP32 Dev Module | Baud: 115200
+ * Thư viện ngoài: KHÔNG CẦN (chỉ dùng Wire.h có sẵn của ESP32 Core).
+ * LƯU Ý AN TOÀN: Không cần cắm pin 3S (J1), chỉ cần cắm cáp USB vào ESP32.
  */
 
 #include <Wire.h>
 
-constexpr int PIN_SDA = 21;       // U1 IO21 -> J8 Pin 4
-constexpr int PIN_SCL = 22;       // U1 IO22 -> J8 Pin 3
-constexpr uint8_t MPU_ADDR = 0x68; // AD0 nối GND trên J8 Pin 7
+constexpr int     PIN_SDA    = 21;   // U1 IO21 -> J8 Pin 4
+constexpr int     PIN_SCL    = 22;   // U1 IO22 -> J8 Pin 3
+constexpr uint8_t MPU_ADDR   = 0x68; // AD0 = GND (J8 Pin 7)
 
-constexpr float COMP_ALPHA = 0.98f;
-constexpr uint32_t LOOP_US = 5000; // 200 Hz (5 ms)
+// Đổi thành true nếu lắp GY-521 xoay 90° (nghiêng xe theo trục X thay vì trục Y)
+constexpr bool    USE_X_AXIS = false;
+constexpr float   COMP_ALPHA = 0.98f;
+constexpr uint32_t LOOP_US   = 5000; // 200 Hz (5 ms)
 
-float gyroBiasX = 0.0f;
+float gyroBias = 0.0f;
 float pitchFiltered = 0.0f;
 uint32_t lastMicros = 0;
 uint32_t lastPrintMs = 0;
@@ -42,22 +40,31 @@ bool mpuWriteReg(uint8_t reg, uint8_t val) {
 
 bool mpuReadRaw(int16_t &ax, int16_t &ay, int16_t &az, int16_t &gx, int16_t &gy, int16_t &gz) {
   Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x3B); // ACCEL_XOUT_H
+  Wire.write(0x3B);
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom(MPU_ADDR, (uint8_t)14, (uint8_t)true) != 14) return false;
 
   ax = (Wire.read() << 8) | Wire.read();
   ay = (Wire.read() << 8) | Wire.read();
   az = (Wire.read() << 8) | Wire.read();
-  Wire.read(); Wire.read(); // Bỏ qua thanh ghi nhiệt độ
+  Wire.read(); Wire.read(); // Bỏ qua nhiệt độ
   gx = (Wire.read() << 8) | Wire.read();
   gy = (Wire.read() << 8) | Wire.read();
   gz = (Wire.read() << 8) | Wire.read();
   return true;
 }
 
+inline float getAccelDeg(int16_t ax, int16_t ay, int16_t az) {
+  return USE_X_AXIS ? atan2f((float)ax, (float)az) * 57.29578f
+                    : atan2f((float)ay, (float)az) * 57.29578f;
+}
+
+inline float getGyroRaw(int16_t gx, int16_t gy) {
+  return USE_X_AXIS ? (float)gy : (float)gx;
+}
+
 void scanI2C() {
-  Serial.println("\n[I2C] Đang quét thiết bị trên SDA=IO21, SCL=IO22...");
+  Serial.println("\n[I2C] Quét thiết bị trên SDA=IO21, SCL=IO22...");
   bool foundMpu = false;
   for (uint8_t addr = 1; addr < 127; addr++) {
     Wire.beginTransmission(addr);
@@ -67,7 +74,7 @@ void scanI2C() {
     }
   }
   if (!foundMpu) {
-    Serial.println("[LỖI] Không thấy MPU-6050 tại 0x68! Kiểm tra lại hàn header J8, nguồn +5V và dây SDA/SCL.");
+    Serial.println("[LỖI] Không thấy MPU-6050 tại 0x68! Kiểm tra header J8, +5V và dây SDA/SCL.");
     while (true) delay(500);
   }
 }
@@ -80,36 +87,30 @@ void setup() {
   Serial.println("====================================================");
 
   Wire.begin(PIN_SDA, PIN_SCL);
-  Wire.setClock(400000); // Fast-mode I2C 400 kHz
-
+  Wire.setClock(400000);
   scanI2C();
 
-  // Đánh thức MPU-6050 (PWR_MGMT_1 = 0x00)
-  mpuWriteReg(0x6B, 0x00);
-  // Cấu hình bộ lọc thông thấp số DLPF = 44Hz (CONFIG = 0x03) giảm rung từ động cơ
-  mpuWriteReg(0x1A, 0x03);
-  // Gyro ±250 °/s (131 LSB/°/s), Accel ±2g (16384 LSB/g)
-  mpuWriteReg(0x1B, 0x00);
-  mpuWriteReg(0x1C, 0x00);
+  mpuWriteReg(0x6B, 0x00); // Đánh thức MPU-6050
+  mpuWriteReg(0x1A, 0x03); // Bộ lọc DLPF 44Hz giảm rung hộp số
+  mpuWriteReg(0x1B, 0x00); // Gyro ±250°/s (131 LSB/°/s)
+  mpuWriteReg(0x1C, 0x00); // Accel ±2g
 
-  Serial.println("[CAL] Giữ xe ĐỨNG YÊN trong 2 giây để hiệu chuẩn Gyro Bias...");
-  long sumGx = 0;
-  const int SAMPLES = 400;
+  Serial.println("[CAL] Giữ xe ĐỨNG YÊN 1.6s để hiệu chuẩn Gyro Bias...");
+  double sumG = 0.0;
+  constexpr int SAMPLES = 400;
   for (int i = 0; i < SAMPLES; i++) {
     int16_t ax, ay, az, gx, gy, gz;
-    if (mpuReadRaw(ax, ay, az, gx, gy, gz)) {
-      sumGx += gx;
-    }
+    if (mpuReadRaw(ax, ay, az, gx, gy, gz)) sumG += getGyroRaw(gx, gy);
     delay(4);
   }
-  gyroBiasX = (float)sumGx / SAMPLES;
-  Serial.printf("[CAL] Xong! GyroBiasX = %.2f LSB (%.3f deg/s)\n", gyroBiasX, gyroBiasX / 131.0f);
-  Serial.println("Định dạng Serial Plotter: AccelDeg,FilteredDeg,GyroDps");
+  gyroBias = (float)(sumG / SAMPLES);
+  Serial.printf("[CAL] Xong! GyroBias = %.2f LSB (%.3f deg/s) | Axis = %s\n",
+                gyroBias, gyroBias / 131.0f, USE_X_AXIS ? "X-Z" : "Y-Z");
+  Serial.println("Serial Plotter: AccelDeg,FilteredDeg,GyroDps");
 
-  // Khởi tạo góc ban đầu từ Accelerometer
   int16_t ax, ay, az, gx, gy, gz;
   if (mpuReadRaw(ax, ay, az, gx, gy, gz)) {
-    pitchFiltered = atan2f((float)ay, (float)az) * 57.29578f;
+    pitchFiltered = getAccelDeg(ax, ay, az);
   }
   lastMicros = micros();
 }
@@ -126,14 +127,10 @@ void loop() {
     return;
   }
 
-  // Tính góc từ gia tốc kế (nếu lắp xoay 90°, đổi ay thành ax và gx thành gy)
-  float accelDeg = atan2f((float)ay, (float)az) * 57.29578f;
-  float gyroDps  = ((float)gx - gyroBiasX) / 131.0f;
+  float accelDeg = getAccelDeg(ax, ay, az);
+  float gyroDps  = (getGyroRaw(gx, gy) - gyroBias) / 131.0f;
+  pitchFiltered  = COMP_ALPHA * (pitchFiltered + gyroDps * dt) + (1.0f - COMP_ALPHA) * accelDeg;
 
-  // Bộ lọc bù Complementary Filter (200 Hz)
-  pitchFiltered = COMP_ALPHA * (pitchFiltered + gyroDps * dt) + (1.0f - COMP_ALPHA) * accelDeg;
-
-  // In ra Serial mỗi 50ms (20 Hz) cho dễ đọc và vẽ đồ thị trên Serial Plotter
   if (millis() - lastPrintMs >= 50) {
     lastPrintMs = millis();
     Serial.printf("AccelDeg:%.2f,FilteredDeg:%.2f,GyroDps:%.2f\n", accelDeg, pitchFiltered, gyroDps);

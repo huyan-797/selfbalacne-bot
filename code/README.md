@@ -1,6 +1,6 @@
 # Hướng dẫn & Giải thích Code ESP32 — BKU Group 2 Self-Balancing Robot
 
-Toàn bộ firmware trong thư mục `code/` được viết chuẩn theo sơ đồ chân thực tế của mạch **`Group_2.kicad_pcb` (Rev H)** và **không cần cài thêm thư viện ngoài** (dùng trực tiếp `Wire.h` chuẩn của ESP32 Arduino Core để tránh lỗi xung đột thư viện).
+Toàn bộ firmware trong thư mục `code/` được viết chuẩn theo sơ đồ chân thực tế của mạch **`Group_2.kicad_pcb` (Rev H)**, dùng **PWM siêu âm 20 kHz** (chống rít động cơ GA25-370, tự tương thích cả **ESP32 Arduino Core 2.x & 3.x**), và **không cần cài thêm thư viện ngoài** (chỉ dùng `Wire.h` có sẵn).
 
 > **Quy tắc vàng khi test xe thật**: Luôn nạp và chạy theo đúng thứ tự **`01` → `02` → `03` → `04`**. Không nạp thẳng code chạy (`04`) khi chưa xác nhận chiều động cơ và dấu góc cảm biến!
 

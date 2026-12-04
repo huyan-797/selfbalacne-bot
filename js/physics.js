@@ -1,8 +1,8 @@
 // Real-time nonlinear Inverted Pendulum on Wheels + Group 2 Hardware-in-the-Loop Model
-// Hardware basis: ESP32 NodeMCU-32S, TB6612FNG, GY-521 (MPU-6050), GA25-370 (68mm wheels), 3S LiPo + XL4015
+// Zero-allocation RK4 500Hz physics + 200Hz Cascaded PID + MPU-6050 Sensor Fusion
 
 export const DEFAULT_PARAMS = {
-  // Mechanical (from khung/ CAD & Group 2 PCB)
+  // Mechanical (from khung.new CAD & Group 2 PCB)
   wheelRadius: 0.034,     // 68mm OD tire
   bodyMass: 0.72,         // kg (chassis + 3S LiPo + PCB + standoffs)
   wheelMass: 0.14,        // kg (both wheels + rotors)
@@ -38,37 +38,51 @@ export const DEFAULT_PARAMS = {
 
 export const PID_PRESETS = {
   balanced: {
-    label: 'Cân bằng chuẩn (Optimal)',
+    label: 'Optimal',
     kp: 34.0, ki: 45.0, kd: 2.1, kvp: 4.5, kvi: 1.2, compAlpha: 0.98,
   },
   agile: {
-    label: 'Phản hồi nhanh (Agile)',
+    label: 'Agile',
     kp: 48.0, ki: 65.0, kd: 3.0, kvp: 6.0, kvi: 1.8, compAlpha: 0.985,
   },
   oscillating: {
-    label: 'Dao động thiếu giảm chấn (Underdamped)',
+    label: 'Oscill',
     kp: 52.0, ki: 10.0, kd: 0.35, kvp: 1.5, kvi: 0.0, compAlpha: 0.98,
   },
   sluggish: {
-    label: 'Yếu / Chậm (Underpowered Kp)',
+    label: 'Weak',
     kp: 13.0, ki: 5.0, kd: 0.8, kvp: 1.0, kvi: 0.2, compAlpha: 0.98,
   },
   raw_no_d: {
-    label: 'Chỉ có P (Không có D)',
+    label: 'P-Only',
     kp: 30.0, ki: 0.0, kd: 0.0, kvp: 0.0, kvi: 0.0, compAlpha: 0.98,
   },
 };
 
+const RAD2DEG = 180 / Math.PI;
+const DEG2RAD = Math.PI / 180;
+const INV_TWO_PI = 1 / (2 * Math.PI);
+
 function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
+// Fast Box-Muller Gaussian pair generator (caches spare value)
+let _hasSpare = false;
+let _spare = 0;
 function randn() {
-  // Box-Muller transform
+  if (_hasSpare) {
+    _hasSpare = false;
+    return _spare;
+  }
   let u = 0, v = 0;
   while (u === 0) u = Math.random();
   while (v === 0) v = Math.random();
-  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  const mag = Math.sqrt(-2.0 * Math.log(u));
+  const ang = 2.0 * Math.PI * v;
+  _spare = mag * Math.sin(ang);
+  _hasSpare = true;
+  return mag * Math.cos(ang);
 }
 
 export class BalanceBotSimulation {
@@ -80,65 +94,76 @@ export class BalanceBotSimulation {
       i2cFreeze: false,
       encoderFail: false,
     };
-    this.reset(0.06); // Start with slight 3.4 deg tilt to show active balancing
+    this.timeScale = 1.0;
+
+    // Pre-allocated scratch buffers (zero GC per RK4 substep)
+    this._k1 = new Float64Array(4);
+    this._k2 = new Float64Array(4);
+    this._k3 = new Float64Array(4);
+    this._k4 = new Float64Array(4);
+    this._tel = {
+      time: 0, x: 0, v: 0, pitchDeg: 0, estAngleDeg: 0, measAccelDeg: 0,
+      targetAngleDeg: 0, omegaDps: 0, wheelAngle: 0, pwmCmd: 0, pwmDuty255: 0,
+      pwmPct: 0, dir: 0, stbyHigh: true, motorCurrent: 0, motorTorque: 0,
+      vMotorRail: 11.8, vBuckIn: 11.38, v5Rail: 5.01, v33Rail: 3.3,
+      encoderTicksL: 0, encoderTicksR: 0, encoderRate: 0, i2cActive: true,
+      fallen: false, uptimeBalanced: 0, maxTiltSeenDeg: 0, slopeDeg: 0,
+      comHeight: 0.088, impulseActive: false, externalTorque: 0,
+    };
+
+    this.reset(0.06);
   }
 
   reset(initialAngleRad = 0.06) {
     this.time = 0;
-    // Physical state
-    this.x = 0;                 // position (m)
-    this.v = 0;                 // linear velocity (m/s)
-    this.theta = initialAngleRad; // tilt angle from vertical (rad), + right
-    this.omega = 0;             // angular velocity (rad/s)
-    this.wheelAngle = 0;        // cumulative wheel rotation (rad)
+    this.x = 0;
+    this.v = 0;
+    this.theta = initialAngleRad;
+    this.omega = 0;
+    this.wheelAngle = 0;
     this.fallen = false;
 
-    // External forces & drive command
-    this.targetSpeed = 0;       // m/s from user keyboard/buttons
-    this.externalTorque = 0;    // N·m impulse/disturbance
+    this.targetSpeed = 0;
+    this.externalTorque = 0;
     this.impulseTimer = 0;
 
-    // Sensor fusion state (MPU-6050)
-    this.measAccelDeg = (initialAngleRad * 180) / Math.PI;
+    const initDeg = initialAngleRad * RAD2DEG;
+    this.measAccelDeg = initDeg;
     this.measGyroDps = 0;
-    this.estAngleDeg = (initialAngleRad * 180) / Math.PI;
+    this.estAngleDeg = initDeg;
     this.estGyroDps = 0;
-    // 1D Kalman state
-    this.kfAngle = this.estAngleDeg;
-    this.kfBias = 0;
-    this.kfP = [[0.1, 0], [0, 0.1]];
 
-    // Controller state
+    this.kfAngle = initDeg;
+    this.kfBias = 0;
+    this.kfP00 = 0.1; this.kfP01 = 0;
+    this.kfP10 = 0;   this.kfP11 = 0.1;
+
     this.angleIntegral = 0;
     this.velIntegral = 0;
     this.targetAngleDeg = 0;
-    this.pwmCmd = 0;            // -1 .. +1
-    this.pwmLeft = 0;           // -1 .. +1
-    this.pwmRight = 0;          // -1 .. +1
-    this.motorTorqueTotal = 0;  // N·m
-    this.motorCurrentTotal = 0; // A
+    this.pwmCmd = 0;
+    this.pwmLeft = 0;
+    this.pwmRight = 0;
+    this.motorTorqueTotal = 0;
+    this.motorCurrentTotal = 0.14;
 
-    // Electrical & Hardware signals (Group 2 PCB)
     this.vMotorRail = this.params.batteryVoltage;
-    this.vBuckIn = this.params.batteryVoltage - 0.42; // D1 1N5822 Schottky drop
-    this.v5Rail = 5.02;
-    this.v33Rail = 3.31;
+    this.vBuckIn = this.params.batteryVoltage - 0.42;
+    this.v5Rail = 5.01;
+    this.v33Rail = 3.30;
     this.encoderTicksL = 0;
     this.encoderTicksR = 0;
-    this.encoderRate = 0;       // ticks/s
+    this.encoderRate = 0;
     this.i2cTick = 0;
 
-    // Control loop accumulator (200 Hz = 5ms)
     this.ctrlAccum = 0;
     this.ctrlPeriod = 0.005;
 
-    // Performance metrics
-    this.maxTiltSeenDeg = Math.abs(this.estAngleDeg);
+    this.maxTiltSeenDeg = Math.abs(initDeg);
     this.uptimeBalanced = 0;
   }
 
   applyImpulse(forceN, durationSec = 0.14) {
-    // Push applied at CoG height
     this.externalTorque = forceN * this.params.comHeight;
     this.impulseTimer = durationSec;
   }
@@ -147,54 +172,50 @@ export class BalanceBotSimulation {
     this.theta = clamp(angleRad, -1.35, 1.35);
     this.omega = 0;
     this.fallen = Math.abs(this.theta) >= 1.22;
-    this.estAngleDeg = (this.theta * 180) / Math.PI;
+    this.estAngleDeg = this.theta * RAD2DEG;
     this.kfAngle = this.estAngleDeg;
   }
 
-  // Equations of motion for 2-wheel inverted pendulum on incline
-  computeDerivatives(state, motorTorque, extTorque) {
-    const { wheelRadius: r, bodyMass: mb, wheelMass: mw, comHeight: l, gravity: g, slopeDeg, friction } = this.params;
-    const slope = (slopeDeg * Math.PI) / 180;
-    const [, v, th, om] = state;
+  // Zero-allocation coupled 2-DOF Lagrangian derivatives written directly to `out`
+  _computeDerivatives(v, th, om, motorTorque, extTorque, out) {
+    const p = this.params;
+    const r = p.wheelRadius;
+    const mb = p.bodyMass;
+    const mw = p.wheelMass;
+    const l = p.comHeight;
+    const g = p.gravity;
+    const slope = p.slopeDeg * DEG2RAD;
 
-    const Ib = mb * l * l * 0.45 + 0.0025;
-    const Iw = mw * r * r * 0.5;
-    const M_eff = mw + mb + Iw / (r * r);
+    const mbl = mb * l;
+    const Ib = mbl * l * 0.45 + 0.0025;
+    const M_eff = mw + mb + mw * 0.5;
     const cosT = Math.cos(th - slope);
     const sinT = Math.sin(th - slope);
 
-    // Generalized forces
-    const F_drive = motorTorque / r;
-    const F_damp = -friction * v - 0.02 * Math.sign(v) * Math.min(1, Math.abs(v) * 10);
+    const absV = Math.abs(v);
+    const signV = v > 0 ? 1 : v < 0 ? -1 : 0;
+    const F_damp = -p.friction * v - 0.02 * signV * (absV > 0.1 ? 1 : absV * 10);
     const F_grav_x = -(mw + mb) * g * Math.sin(slope);
 
-    // Coupled 2x2 linear system:
-    // [ M_eff       mb*l*cosT ] [ a     ] = [ rhs1 ]
-    // [ mb*l*cosT   Ib+mb*l^2 ] [ alpha ] = [ rhs2 ]
-    const a11 = M_eff;
-    const a12 = mb * l * cosT;
-    const a21 = mb * l * cosT;
-    const a22 = Ib + mb * l * l;
+    const a12 = mbl * cosT;
+    const a22 = Ib + mbl * l;
+    const rhs1 = motorTorque / r + F_damp + F_grav_x + mbl * om * om * sinT;
+    const rhs2 = mbl * g * Math.sin(th) - motorTorque + extTorque - 0.015 * om;
 
-    const rhs1 = F_drive + F_damp + F_grav_x + mb * l * om * om * sinT;
-    // Reaction torque from motor acts opposite on body (-motorTorque)
-    const rhs2 = mb * g * l * Math.sin(th) - motorTorque + extTorque - 0.015 * om;
-
-    const det = a11 * a22 - a12 * a21;
-    const a = (rhs1 * a22 - rhs2 * a12) / det;
-    const alpha = (a11 * rhs2 - a21 * rhs1) / det;
-
-    return [v, a, om, alpha];
+    const invDet = 1 / (M_eff * a22 - a12 * a12);
+    out[0] = v;
+    out[1] = (rhs1 * a22 - rhs2 * a12) * invDet;
+    out[2] = om;
+    out[3] = (M_eff * rhs2 - a12 * rhs1) * invDet;
   }
 
   runControlLoop(dt) {
     const p = this.params;
-    const trueDeg = (this.theta * 180) / Math.PI;
-    const trueDps = (this.omega * 180) / Math.PI;
+    const trueDeg = this.theta * RAD2DEG;
+    const trueDps = this.omega * RAD2DEG;
 
-    // 1. Simulate GY-521 (MPU-6050) reading over I2C (IO21/IO22)
     if (!this.faults.i2cFreeze) {
-      this.i2cTick = (this.i2cTick + 1) % 100000;
+      this.i2cTick = (this.i2cTick + 1) & 0xFFFF;
       this.measAccelDeg = trueDeg + randn() * p.imuNoiseDeg;
       this.measGyroDps = trueDps + p.gyroBiasDps + randn() * p.gyroNoiseDps;
 
@@ -203,42 +224,37 @@ export class BalanceBotSimulation {
         this.estAngleDeg = a * (this.estAngleDeg + this.measGyroDps * dt) + (1 - a) * this.measAccelDeg;
         this.estGyroDps = this.measGyroDps;
       } else if (p.filterMode === 'kalman') {
-        // Classic 2-state 1D Kalman Filter (angle, gyro bias)
-        const Q_angle = 0.001, Q_bias = 0.003, R_meas = 0.03 * Math.max(0.2, p.imuNoiseDeg);
+        const Q_angle = 0.001, Q_bias = 0.003;
+        const R_meas = 0.03 * (p.imuNoiseDeg > 0.2 ? p.imuNoiseDeg : 0.2);
         const rate = this.measGyroDps - this.kfBias;
         this.kfAngle += dt * rate;
-        this.kfP[0][0] += dt * (dt * this.kfP[1][1] - this.kfP[0][1] - this.kfP[1][0] + Q_angle);
-        this.kfP[0][1] -= dt * this.kfP[1][1];
-        this.kfP[1][0] -= dt * this.kfP[1][1];
-        this.kfP[1][1] += Q_bias * dt;
+        this.kfP00 += dt * (dt * this.kfP11 - this.kfP01 - this.kfP10 + Q_angle);
+        this.kfP01 -= dt * this.kfP11;
+        this.kfP10 -= dt * this.kfP11;
+        this.kfP11 += Q_bias * dt;
 
-        const S = this.kfP[0][0] + R_meas;
-        const K0 = this.kfP[0][0] / S;
-        const K1 = this.kfP[1][0] / S;
+        const invS = 1 / (this.kfP00 + R_meas);
+        const K0 = this.kfP00 * invS;
+        const K1 = this.kfP10 * invS;
         const y = this.measAccelDeg - this.kfAngle;
         this.kfAngle += K0 * y;
         this.kfBias += K1 * y;
 
-        const p00 = this.kfP[0][0], p01 = this.kfP[0][1];
-        this.kfP[0][0] -= K0 * p00;
-        this.kfP[0][1] -= K0 * p01;
-        this.kfP[1][0] -= K1 * p00;
-        this.kfP[1][1] -= K1 * p01;
+        const p00 = this.kfP00, p01 = this.kfP01;
+        this.kfP00 -= K0 * p00;
+        this.kfP01 -= K0 * p01;
+        this.kfP10 -= K1 * p00;
+        this.kfP11 -= K1 * p01;
 
         this.estAngleDeg = this.kfAngle;
         this.estGyroDps = rate;
       } else {
-        // Raw accelerometer
         this.estAngleDeg = this.measAccelDeg;
         this.estGyroDps = this.measGyroDps;
       }
     }
 
-    // 2. Encoder velocity feedback (J6/J7 -> IO18/19, IO23/17)
     const measVel = this.faults.encoderFail ? 0 : this.v;
-
-    // 3. Outer Velocity Loop -> Target Tilt Angle
-    // Note: leaning +theta accelerates robot in +v direction
     const velErr = this.targetSpeed - measVel;
     this.velIntegral = clamp(this.velIntegral + velErr * dt, -3.5, 3.5);
     this.targetAngleDeg = clamp(
@@ -247,7 +263,6 @@ export class BalanceBotSimulation {
       10.0
     );
 
-    // 4. Inner Angle PID -> Normalized PWM [-1, +1]
     if (this.fallen || this.faults.stbyLow) {
       this.pwmCmd = 0;
       this.angleIntegral = 0;
@@ -255,8 +270,7 @@ export class BalanceBotSimulation {
     } else {
       const errDeg = this.estAngleDeg - this.targetAngleDeg;
       this.angleIntegral = clamp(this.angleIntegral + errDeg * dt, -12, 12);
-      // Positive errDeg (leaning right) requires positive wheel acceleration (drive right)
-      let out = (p.kp * errDeg + p.ki * this.angleIntegral + p.kd * this.estGyroDps) / 255.0;
+      let out = (p.kp * errDeg + p.ki * this.angleIntegral + p.kd * this.estGyroDps) * (1 / 255);
       out = clamp(out, -1.0, 1.0);
       if (this.faults.invertMotor) out = -out;
       this.pwmCmd = out;
@@ -267,23 +281,27 @@ export class BalanceBotSimulation {
   }
 
   step(frameDt) {
-    const dt = Math.min(frameDt, 0.04); // Cap for tab-switch safety
+    const dt = (frameDt > 0.04 ? 0.04 : frameDt) * this.timeScale;
     const subDt = 0.002; // 500 Hz RK4
     let remaining = dt;
 
+    const p = this.params;
+    const k1 = this._k1, k2 = this._k2, k3 = this._k3, k4 = this._k4;
+    const invRadius = 1 / p.wheelRadius;
+    const invMotorR = 1 / p.motorResistance;
+    const invDeadSpan = 1 / (1 - p.pwmDeadzone);
+
     while (remaining > 1e-6) {
-      const h = Math.min(subDt, remaining);
+      const h = remaining < subDt ? remaining : subDt;
       remaining -= h;
       this.time += h;
 
-      // Control loop at 200 Hz
       this.ctrlAccum += h;
       if (this.ctrlAccum >= this.ctrlPeriod) {
         this.runControlLoop(this.ctrlAccum);
         this.ctrlAccum = 0;
       }
 
-      // Impulse decay
       let extT = 0;
       if (this.impulseTimer > 0) {
         extT = this.externalTorque;
@@ -294,71 +312,63 @@ export class BalanceBotSimulation {
         }
       }
 
-      // Motor electrical & torque model (2 x GA25-370 via TB6612FNG)
-      const p = this.params;
-      const wheelOmega = this.v / p.wheelRadius;
+      const wheelOmega = this.v * invRadius;
+      const absPwm = Math.abs(this.pwmCmd);
       let effPwm = 0;
-      if (!this.fallen && !this.faults.stbyLow && Math.abs(this.pwmCmd) > p.pwmDeadzone) {
-        effPwm = Math.sign(this.pwmCmd) * ((Math.abs(this.pwmCmd) - p.pwmDeadzone) / (1 - p.pwmDeadzone));
+      if (!this.fallen && !this.faults.stbyLow && absPwm > p.pwmDeadzone) {
+        effPwm = (this.pwmCmd > 0 ? 1 : -1) * (absPwm - p.pwmDeadzone) * invDeadSpan;
       }
 
-      // Estimate bus voltage with 3S LiPo sag
-      const vApplied = effPwm * Math.max(0, this.vMotorRail - 0.3); // TB6612FNG Rds(on) drop
-      const backEmf = p.motorKe * wheelOmega;
-      const currentPerMotor = clamp((vApplied - backEmf) / p.motorResistance, -2.6, 2.6);
-      const totalCurrent = Math.abs(currentPerMotor) * 2 + 0.14; // +140mA logic (ESP32 + IMU + encoders)
+      const vRailAvail = this.vMotorRail > 0.3 ? this.vMotorRail - 0.3 : 0;
+      const currentPerMotor = clamp((effPwm * vRailAvail - p.motorKe * wheelOmega) * invMotorR, -2.6, 2.6);
+      const totalCurrent = Math.abs(currentPerMotor) * 2 + 0.14;
 
       this.motorCurrentTotal = totalCurrent;
       this.vMotorRail = clamp(p.batteryVoltage - totalCurrent * p.batteryInternalR, 7.2, 12.6);
-      this.vBuckIn = Math.max(0, this.vMotorRail - 0.42); // D1 1N5822 Schottky forward drop
-      this.v5Rail = this.vBuckIn > 6.2 ? 5.01 : Math.max(0, this.vBuckIn - 1.2);
-      this.v33Rail = this.v5Rail > 4.2 ? 3.30 : Math.max(0, this.v5Rail - 0.9);
+      this.vBuckIn = this.vMotorRail > 0.42 ? this.vMotorRail - 0.42 : 0;
+      this.v5Rail = this.vBuckIn > 6.2 ? 5.01 : (this.vBuckIn > 1.2 ? this.vBuckIn - 1.2 : 0);
+      this.v33Rail = this.v5Rail > 4.2 ? 3.30 : (this.v5Rail > 0.9 ? this.v5Rail - 0.9 : 0);
 
       const totalTorque = this.fallen || this.faults.stbyLow ? 0 : 2 * p.motorKt * currentPerMotor;
       this.motorTorqueTotal = totalTorque;
 
-      // RK4 integration
       if (!this.fallen) {
-        const s = [this.x, this.v, this.theta, this.omega];
-        const k1 = this.computeDerivatives(s, totalTorque, extT);
-        const s2 = s.map((val, i) => val + 0.5 * h * k1[i]);
-        const k2 = this.computeDerivatives(s2, totalTorque, extT);
-        const s3 = s.map((val, i) => val + 0.5 * h * k2[i]);
-        const k3 = this.computeDerivatives(s3, totalTorque, extT);
-        const s4 = s.map((val, i) => val + h * k3[i]);
-        const k4 = this.computeDerivatives(s4, totalTorque, extT);
+        const v0 = this.v, th0 = this.theta, om0 = this.omega;
+        const hh = 0.5 * h;
+        this._computeDerivatives(v0, th0, om0, totalTorque, extT, k1);
+        this._computeDerivatives(v0 + hh * k1[1], th0 + hh * k1[2], om0 + hh * k1[3], totalTorque, extT, k2);
+        this._computeDerivatives(v0 + hh * k2[1], th0 + hh * k2[2], om0 + hh * k2[3], totalTorque, extT, k3);
+        this._computeDerivatives(v0 + h * k3[1], th0 + h * k3[2], om0 + h * k3[3], totalTorque, extT, k4);
 
-        this.x += (h / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
-        this.v += (h / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
-        this.theta += (h / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
-        this.omega += (h / 6) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
+        const h6 = h * (1 / 6);
+        this.x += h6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+        this.v += h6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+        this.theta += h6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+        this.omega += h6 * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
 
-        this.wheelAngle += (this.v / p.wheelRadius) * h;
+        this.wheelAngle += this.v * invRadius * h;
 
-        // Check fall threshold (~68 deg)
         if (Math.abs(this.theta) >= 1.18) {
-          this.theta = Math.sign(this.theta) * 1.18;
+          this.theta = (this.theta > 0 ? 1 : -1) * 1.18;
           this.omega = 0;
           this.v *= 0.2;
           this.fallen = true;
         } else {
           this.uptimeBalanced += h;
-          const deg = Math.abs((this.theta * 180) / Math.PI);
+          const deg = Math.abs(this.theta * RAD2DEG);
           if (deg > this.maxTiltSeenDeg) this.maxTiltSeenDeg = deg;
         }
       } else {
-        // Coast to stop when fallen
         this.v *= Math.pow(0.05, h);
         this.x += this.v * h;
-        this.wheelAngle += (this.v / p.wheelRadius) * h;
+        this.wheelAngle += this.v * invRadius * h;
       }
 
-      // Update quadrature encoders
       if (!this.faults.encoderFail) {
-        const ticks = Math.round((this.wheelAngle / (2 * Math.PI)) * p.encoderCPR);
+        const ticks = Math.round(this.wheelAngle * INV_TWO_PI * p.encoderCPR);
         this.encoderTicksL = ticks;
         this.encoderTicksR = ticks;
-        this.encoderRate = Math.round(((this.v / p.wheelRadius) / (2 * Math.PI)) * p.encoderCPR);
+        this.encoderRate = Math.round(this.v * invRadius * INV_TWO_PI * p.encoderCPR);
       } else {
         this.encoderRate = 0;
       }
@@ -366,41 +376,39 @@ export class BalanceBotSimulation {
   }
 
   getTelemetry() {
-    const pitchDeg = (this.theta * 180) / Math.PI;
+    const t = this._tel;
     const absPwm = Math.abs(this.pwmCmd);
-    const dir = this.pwmCmd > 0.02 ? 1 : this.pwmCmd < -0.02 ? -1 : 0;
-    return {
-      time: this.time,
-      x: this.x,
-      v: this.v,
-      pitchDeg,
-      estAngleDeg: this.estAngleDeg,
-      measAccelDeg: this.measAccelDeg,
-      targetAngleDeg: this.targetAngleDeg,
-      omegaDps: (this.omega * 180) / Math.PI,
-      wheelAngle: this.wheelAngle,
-      pwmCmd: this.pwmCmd,
-      pwmDuty255: Math.round(absPwm * 255),
-      pwmPct: Math.round(this.pwmCmd * 100),
-      dir,
-      stbyHigh: !this.faults.stbyLow && !this.fallen,
-      motorCurrent: this.motorCurrentTotal,
-      motorTorque: this.motorTorqueTotal,
-      vMotorRail: this.vMotorRail,
-      vBuckIn: this.vBuckIn,
-      v5Rail: this.v5Rail,
-      v33Rail: this.v33Rail,
-      encoderTicksL: this.encoderTicksL,
-      encoderTicksR: this.encoderTicksR,
-      encoderRate: this.encoderRate,
-      i2cActive: !this.faults.i2cFreeze,
-      fallen: this.fallen,
-      uptimeBalanced: this.uptimeBalanced,
-      maxTiltSeenDeg: this.maxTiltSeenDeg,
-      slopeDeg: this.params.slopeDeg,
-      comHeight: this.params.comHeight,
-      impulseActive: this.impulseTimer > 0,
-      externalTorque: this.externalTorque,
-    };
+    t.time = this.time;
+    t.x = this.x;
+    t.v = this.v;
+    t.pitchDeg = this.theta * RAD2DEG;
+    t.estAngleDeg = this.estAngleDeg;
+    t.measAccelDeg = this.measAccelDeg;
+    t.targetAngleDeg = this.targetAngleDeg;
+    t.omegaDps = this.omega * RAD2DEG;
+    t.wheelAngle = this.wheelAngle;
+    t.pwmCmd = this.pwmCmd;
+    t.pwmDuty255 = Math.round(absPwm * 255);
+    t.pwmPct = Math.round(this.pwmCmd * 100);
+    t.dir = this.pwmCmd > 0.02 ? 1 : this.pwmCmd < -0.02 ? -1 : 0;
+    t.stbyHigh = !this.faults.stbyLow && !this.fallen;
+    t.motorCurrent = this.motorCurrentTotal;
+    t.motorTorque = this.motorTorqueTotal;
+    t.vMotorRail = this.vMotorRail;
+    t.vBuckIn = this.vBuckIn;
+    t.v5Rail = this.v5Rail;
+    t.v33Rail = this.v33Rail;
+    t.encoderTicksL = this.encoderTicksL;
+    t.encoderTicksR = this.encoderTicksR;
+    t.encoderRate = this.encoderRate;
+    t.i2cActive = !this.faults.i2cFreeze;
+    t.fallen = this.fallen;
+    t.uptimeBalanced = this.uptimeBalanced;
+    t.maxTiltSeenDeg = this.maxTiltSeenDeg;
+    t.slopeDeg = this.params.slopeDeg;
+    t.comHeight = this.params.comHeight;
+    t.impulseActive = this.impulseTimer > 0;
+    t.externalTorque = this.externalTorque;
+    return t;
   }
 }

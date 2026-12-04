@@ -1,16 +1,96 @@
 // Industrial CAD-Grade 2D Physics Viewport for BKU Group 2 Self-Balancing Robot
-// Aesthetic: Foxglove Robotics Studio × Teenage Engineering Field (Obsidian, Brushed Metal, Signal Orange)
+// Optimized: ResizeObserver (zero per-frame layout reflow) + Offscreen cached studio grid
 
 export class RobotCanvasRenderer {
   constructor(canvas, sim, onDragTilt) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false });
     this.sim = sim;
     this.onDragTilt = onDragTilt;
     this.showVectors = true;
     this.dragging = false;
     this.cameraX = 0;
+
+    this._w = 0;
+    this._h = 0;
+    this._dpr = 1;
+    this._bgCanvas = document.createElement('canvas');
+    this._bgCtx = this._bgCanvas.getContext('2d', { alpha: false });
+
+    this._initResizeObserver();
     this._bindPointerEvents();
+  }
+
+  _initResizeObserver() {
+    const updateSize = () => {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 40) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.floor(rect.width);
+      const h = Math.floor(rect.height);
+      if (w === this._w && h === this._h && dpr === this._dpr) return;
+      this._w = w;
+      this._h = h;
+      this._dpr = dpr;
+      this.canvas.width = Math.floor(w * dpr);
+      this.canvas.height = Math.floor(h * dpr);
+      this._rebuildStaticBg();
+    };
+    this._ro = new ResizeObserver(updateSize);
+    this._ro.observe(this.canvas);
+    updateSize();
+  }
+
+  _rebuildStaticBg() {
+    const { _w: w, _h: h, _dpr: dpr } = this;
+    this._bgCanvas.width = Math.floor(w * dpr);
+    this._bgCanvas.height = Math.floor(h * dpr);
+    const ctx = this._bgCtx;
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const ppm = Math.min(1040, Math.max(700, h * 2.1));
+    const wheelR = this.sim.params.wheelRadius * ppm;
+    const axleY = h * 0.72;
+
+    ctx.fillStyle = '#070709';
+    ctx.fillRect(0, 0, w, h);
+
+    const spot = ctx.createRadialGradient(w * 0.5, axleY - 70, 10, w * 0.5, axleY - 40, Math.max(w, h) * 0.6);
+    spot.addColorStop(0, 'rgba(255, 255, 255, 0.036)');
+    spot.addColorStop(0.55, 'rgba(255, 79, 23, 0.014)');
+    spot.addColorStop(1, 'rgba(7, 7, 9, 0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, w, h);
+
+    const minor = 28;
+    const major = minor * 4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = (w * 0.5) % minor; gx < w; gx += minor) {
+      ctx.moveTo(gx, 0); ctx.lineTo(gx, h);
+    }
+    for (let gy = (axleY + wheelR) % minor; gy < h; gy += minor) {
+      ctx.moveTo(0, gy); ctx.lineTo(w, gy);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.beginPath();
+    for (let gx = (w * 0.5) % major; gx < w; gx += major) {
+      for (let gy = (axleY + wheelR) % major; gy < h; gy += major) {
+        ctx.moveTo(gx - 3, gy); ctx.lineTo(gx + 3, gy);
+        ctx.moveTo(gx, gy - 3); ctx.lineTo(gx, gy + 3);
+      }
+    }
+    ctx.stroke();
+
+    ctx.font = '500 9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#52525B';
+    ctx.textAlign = 'left';
+    ctx.fillText('DRAG CHASSIS · [A/D] DRIVE · [R] RESET', 16, h - 54);
+    ctx.restore();
   }
 
   _bindPointerEvents() {
@@ -23,20 +103,17 @@ export class RobotCanvasRenderer {
 
     const onDown = (e) => {
       const p = getPos(e);
-      const axle = this._getAxlePos(p.w, p.h);
-      if (Math.hypot(p.x - axle.x, p.y - axle.y) < 190) {
+      if (Math.hypot(p.x - p.w * 0.5, p.y - p.h * 0.72) < 190) {
         this.dragging = true;
         this._updateDrag(p);
         e.preventDefault();
       }
     };
-
     const onMove = (e) => {
       if (!this.dragging) return;
       this._updateDrag(getPos(e));
       e.preventDefault();
     };
-
     const onUp = () => { this.dragging = false; };
 
     this.canvas.addEventListener('mousedown', onDown);
@@ -47,36 +124,23 @@ export class RobotCanvasRenderer {
     window.addEventListener('touchend', onUp);
   }
 
-  _getAxlePos(w, h) {
-    return { x: w * 0.5, y: h * 0.72 };
-  }
-
   _updateDrag(p) {
-    const axle = this._getAxlePos(p.w, p.h);
-    const angleRad = Math.atan2(p.x - axle.x, Math.max(16, axle.y - p.y));
+    const angleRad = Math.atan2(p.x - p.w * 0.5, Math.max(16, p.h * 0.72 - p.y));
     if (this.onDragTilt) this.onDragTilt(angleRad);
   }
 
-  resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(300, Math.floor(rect.width * dpr));
-    const h = Math.max(220, Math.floor(rect.height * dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
-    return { dpr, w: rect.width, h: rect.height };
-  }
-
   render(tel) {
-    const { dpr, w, h } = this.resize();
+    const w = this._w;
+    const h = this._h;
     if (w < 40 || h < 40) return;
+    const dpr = this._dpr;
     const ctx = this.ctx;
-    ctx.save();
+
+    // Blit pre-rendered studio drafting grid (1 GPU call, zero grid loop!)
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this._bgCanvas, 0, 0);
     ctx.scale(dpr, dpr);
 
-    // Smooth follow camera
     this.cameraX += (tel.x - this.cameraX) * 0.14;
 
     const ppm = Math.min(1040, Math.max(700, h * 2.1));
@@ -85,40 +149,7 @@ export class RobotCanvasRenderer {
     const axleX = w * 0.5 + (tel.x - this.cameraX) * ppm;
     const axleY = h * 0.72;
 
-    // 1. Deep Obsidian Void + Subtle Studio Radial Spotlight
-    ctx.fillStyle = '#070709';
-    ctx.fillRect(0, 0, w, h);
-
-    const spot = ctx.createRadialGradient(w * 0.5, axleY - 70, 10, w * 0.5, axleY - 40, Math.max(w, h) * 0.6);
-    spot.addColorStop(0, 'rgba(255, 255, 255, 0.035)');
-    spot.addColorStop(0.55, 'rgba(255, 79, 23, 0.012)');
-    spot.addColorStop(1, 'rgba(7, 7, 9, 0)');
-    ctx.fillStyle = spot;
-    ctx.fillRect(0, 0, w, h);
-
-    // 2. Precision Technical Drafting Grid (+ Crosshairs)
-    const minor = 28;
-    const major = minor * 4;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
-    ctx.lineWidth = 1;
-    for (let gx = (w * 0.5) % minor; gx < w; gx += minor) {
-      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
-    }
-    for (let gy = (axleY + wheelR) % minor; gy < h; gy += minor) {
-      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-    }
-    // Crosshair dots at major intersections
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
-    for (let gx = (w * 0.5) % major; gx < w; gx += major) {
-      for (let gy = (axleY + wheelR) % major; gy < h; gy += major) {
-        ctx.beginPath();
-        ctx.moveTo(gx - 3, gy); ctx.lineTo(gx + 3, gy);
-        ctx.moveTo(gx, gy - 3); ctx.lineTo(gx, gy + 3);
-        ctx.stroke();
-      }
-    }
-
-    // 3. Ground Plane & Precision Ruler Track
+    // Ground Plane & Ruler Track
     ctx.save();
     ctx.translate(w * 0.5, axleY + wheelR);
     ctx.rotate(-slopeRad);
@@ -129,7 +160,6 @@ export class RobotCanvasRenderer {
     ctx.fillStyle = gGrad;
     ctx.fillRect(-w * 1.5, 0, w * 3, h);
 
-    // Crisp metallic horizon rail
     ctx.strokeStyle = 'rgba(244, 244, 245, 0.28)';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
@@ -137,13 +167,13 @@ export class RobotCanvasRenderer {
     ctx.lineTo(w * 1.5, 0);
     ctx.stroke();
 
-    // Moving ruler ticks (every 10cm, major 50cm)
     const tickSpacing = 0.1 * ppm;
-    const totalTicks = Math.ceil((w * 2) / tickSpacing);
+    const halfTicks = Math.ceil(w / tickSpacing);
+    const baseDm = Math.round(this.cameraX * 10);
     ctx.font = '500 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
-    for (let i = -Math.floor(totalTicks / 2); i <= Math.floor(totalTicks / 2); i++) {
-      const dm = Math.round(this.cameraX * 10) + i;
+    for (let i = -halfTicks; i <= halfTicks; i++) {
+      const dm = baseDm + i;
       const sx = (dm * 0.1 - this.cameraX) * ppm;
       const isMajor = dm % 5 === 0;
       ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.10)';
@@ -158,7 +188,6 @@ export class RobotCanvasRenderer {
       }
     }
 
-    // Soft tire contact ambient occlusion shadow on ground
     const relAxleX = (tel.x - this.cameraX) * ppm;
     const shGrad = ctx.createRadialGradient(relAxleX, 2, 2, relAxleX, 2, wheelR * 1.35);
     shGrad.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
@@ -167,43 +196,38 @@ export class RobotCanvasRenderer {
     ctx.beginPath();
     ctx.ellipse(relAxleX, 2, wheelR * 1.35, 6, 0, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.restore();
 
-    // 4. Flight-Control Gimbal Reticle & Pitch Protractor (Behind Robot)
+    // Gimbal Protractor + Robot Assembly
     ctx.save();
     ctx.translate(axleX, axleY);
 
     const thetaRad = (tel.pitchDeg * Math.PI) / 180;
     if (this.showVectors) {
       const arcR = 168;
-      // Outer hairline protractor arc (-35° .. +35°)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(0, 0, arcR, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62);
       ctx.stroke();
 
-      // Protractor degree ticks
       ctx.font = '500 9.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       for (let deg = -30; deg <= 30; deg += 5) {
         const a = -Math.PI / 2 + (deg * Math.PI) / 180;
         const isMajor = deg % 15 === 0;
         const r0 = arcR - (isMajor ? 8 : 4);
-        const r1 = arcR;
         ctx.strokeStyle = deg === 0 ? 'rgba(255, 255, 255, 0.45)' : isMajor ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.10)';
         ctx.beginPath();
         ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
-        ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+        ctx.lineTo(Math.cos(a) * arcR, Math.sin(a) * arcR);
         ctx.stroke();
         if (isMajor) {
           ctx.fillStyle = deg === 0 ? '#A1A1AA' : '#52525B';
-          ctx.fillText(`${deg === 0 ? '0°' : (deg > 0 ? `+${deg}` : deg)}`, Math.cos(a) * (arcR + 13), Math.sin(a) * (arcR + 13) + 3);
+          ctx.fillText(deg === 0 ? '0°' : (deg > 0 ? `+${deg}` : `${deg}`), Math.cos(a) * (arcR + 13), Math.sin(a) * (arcR + 13) + 3);
         }
       }
 
-      // Live pitch sweep on protractor
       if (Math.abs(thetaRad) > 0.005) {
         const clampedTh = Math.max(-0.62, Math.min(0.62, thetaRad));
         ctx.strokeStyle = tel.fallen ? '#EF4444' : Math.abs(tel.pitchDeg) > 10 ? '#F59E0B' : '#FF4F17';
@@ -213,7 +237,6 @@ export class RobotCanvasRenderer {
         ctx.stroke();
       }
 
-      // Target lean setpoint chevron
       if (Math.abs(tel.targetAngleDeg) > 0.25) {
         const ta = -Math.PI / 2 + (tel.targetAngleDeg * Math.PI) / 180;
         ctx.fillStyle = '#10B981';
@@ -222,7 +245,6 @@ export class RobotCanvasRenderer {
         ctx.fill();
       }
 
-      // Vertical plumb hairline
       ctx.save();
       ctx.setLineDash([3, 5]);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
@@ -234,7 +256,7 @@ export class RobotCanvasRenderer {
       ctx.restore();
     }
 
-    // 5. Metallic Industrial Robot Chassis (Rotated by pitch theta)
+    // Chassis (Rotated by pitch)
     ctx.save();
     ctx.rotate(thetaRad);
 
@@ -243,7 +265,6 @@ export class RobotCanvasRenderer {
     const tier2Y = -86;
     const tier3Y = -134;
 
-    // Brushed Steel GA25-370 Motor Housing behind wheel
     const motGrad = ctx.createLinearGradient(-15, -15, 15, 15);
     motGrad.addColorStop(0, '#3F3F46');
     motGrad.addColorStop(0.5, '#27272A');
@@ -256,7 +277,6 @@ export class RobotCanvasRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Machined 40mm Brass Hex Standoffs (Metallic cylindrical gradient)
     const drawStandoff = (x, yTop, yBot) => {
       const stGrad = ctx.createLinearGradient(x, 0, x + 5, 0);
       stGrad.addColorStop(0, '#78561A');
@@ -271,8 +291,7 @@ export class RobotCanvasRenderer {
     drawStandoff(-chassisW / 2 + 5, tier3Y, tier2Y);
     drawStandoff(chassisW / 2 - 10, tier3Y, tier2Y);
 
-    // Helper for CNC Dark-Anodized Chassis Plate
-    const drawPlate = (y, extraW = 6) => {
+    const drawPlate = (y, extraW = 5) => {
       const pw = chassisW + extraW * 2;
       const pGrad = ctx.createLinearGradient(0, y - 4, 0, y + 3);
       pGrad.addColorStop(0, '#3F3F46');
@@ -285,15 +304,12 @@ export class RobotCanvasRenderer {
       ctx.roundRect(-pw / 2, y - 4, pw, 7, 1.5);
       ctx.fill();
       ctx.stroke();
-      // Top specular hairline
       ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
       ctx.fillRect(-pw / 2 + 2, y - 3.5, pw - 4, 1);
     };
 
-    // Lower Plate (Khung)
     drawPlate(tier1Y, 5);
 
-    // Matte Carbon 3S LiPo Battery Pack (with Signal Orange accent band)
     const batGrad = ctx.createLinearGradient(-18, tier1Y - 26, 18, tier1Y - 4);
     batGrad.addColorStop(0, '#27272A');
     batGrad.addColorStop(1, '#121216');
@@ -304,7 +320,6 @@ export class RobotCanvasRenderer {
     ctx.roundRect(-18, tier1Y - 26, 36, 22, 2);
     ctx.fill();
     ctx.stroke();
-    // Signal orange stripe
     ctx.fillStyle = '#FF4F17';
     ctx.fillRect(-18, tier1Y - 26, 3.5, 22);
     ctx.fillStyle = '#D4D4D8';
@@ -312,10 +327,8 @@ export class RobotCanvasRenderer {
     ctx.textAlign = 'center';
     ctx.fillText('3S·11.1V', 2, tier1Y - 12);
 
-    // Middle Plate (Khung 2)
     drawPlate(tier2Y, 5);
 
-    // XL4015 Buck Converter (Dark aluminum heatsink + copper toroid)
     ctx.fillStyle = '#18181D';
     ctx.strokeStyle = 'rgba(255,255,255,0.18)';
     ctx.lineWidth = 1;
@@ -323,7 +336,6 @@ export class RobotCanvasRenderer {
     ctx.roundRect(-15, tier2Y - 19, 30, 15, 2);
     ctx.fill();
     ctx.stroke();
-    // Copper inductor coil detail
     ctx.fillStyle = '#B45309';
     ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 0.8;
@@ -331,22 +343,17 @@ export class RobotCanvasRenderer {
     ctx.arc(-7, tier2Y - 11.5, 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // Aluminum heatsink fins
     ctx.fillStyle = '#71717A';
-    for (let f = 0; f < 4; f++) {
-      ctx.fillRect(2 + f * 3, tier2Y - 17, 1.5, 11);
-    }
+    for (let f = 0; f < 4; f++) ctx.fillRect(2 + f * 3, tier2Y - 17, 1.5, 11);
 
-    // Top Deck: Matte-Black ENIG Group 2 Custom PCB
     ctx.fillStyle = '#121318';
-    ctx.strokeStyle = '#D4AF37'; // Gold ENIG edge gleam
+    ctx.strokeStyle = '#D4AF37';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.roundRect(-chassisW / 2 - 9, tier3Y - 4, chassisW + 18, 6, 1.5);
     ctx.fill();
     ctx.stroke();
 
-    // NodeMCU-32S Module + Brushed Aluminum ESP32 RF Shield
     ctx.fillStyle = '#18181B';
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 1;
@@ -362,25 +369,18 @@ export class RobotCanvasRenderer {
     ctx.fillStyle = shieldGrad;
     ctx.fillRect(-12, tier3Y - 14, 15, 8);
 
-    // Subtle glowing status LED on ESP32
     const ledColor = tel.fallen ? '#EF4444' : tel.stbyHigh ? '#10B981' : '#F59E0B';
-    ctx.save();
-    ctx.shadowColor = ledColor;
-    ctx.shadowBlur = 8;
     ctx.fillStyle = ledColor;
     ctx.beginPath();
-    ctx.arc(10, tier3Y - 10, 2, 0, Math.PI * 2);
+    ctx.arc(10, tier3Y - 10, 2.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
-    // GY-521 MPU-6050 IMU sensor chip
     ctx.fillStyle = '#1E3A5F';
     ctx.strokeStyle = '#60A5FA';
     ctx.lineWidth = 0.8;
     ctx.fillRect(19, tier3Y - 10, 9, 6);
     ctx.strokeRect(19, tier3Y - 10, 9, 6);
 
-    // Precision CoG Reticle + Impulse Arrow
     if (this.showVectors) {
       const comPx = -tel.comHeight * ppm;
       ctx.strokeStyle = '#FF4F17';
@@ -400,14 +400,10 @@ export class RobotCanvasRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Active external push vector
       if (tel.impulseActive && Math.abs(tel.externalTorque) > 1e-4) {
         const dir = Math.sign(tel.externalTorque);
         const x0 = -dir * 78;
         const x1 = -dir * 24;
-        ctx.save();
-        ctx.shadowColor = '#FF4F17';
-        ctx.shadowBlur = 10;
         ctx.strokeStyle = '#FF4F17';
         ctx.fillStyle = '#FF4F17';
         ctx.lineWidth = 2.5;
@@ -421,17 +417,14 @@ export class RobotCanvasRenderer {
         ctx.lineTo(x1 - dir * 9, comPx + 5);
         ctx.closePath();
         ctx.fill();
-        ctx.restore();
       }
     }
+    ctx.restore();
 
-    ctx.restore(); // end chassis rotation
-
-    // 6. Precision 68mm Wheel Assembly (Tread + CNC Rim + Brass Hub)
+    // 68mm Wheel Assembly
     ctx.save();
     ctx.rotate(tel.wheelAngle);
 
-    // Outer Matte Rubber Tire
     const tireGrad = ctx.createRadialGradient(-4, -4, wheelR * 0.5, 0, 0, wheelR);
     tireGrad.addColorStop(0, '#27272A');
     tireGrad.addColorStop(1, '#111114');
@@ -443,40 +436,35 @@ export class RobotCanvasRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Rubber tread lugs
     ctx.strokeStyle = '#3F3F46';
     ctx.lineWidth = 2;
+    ctx.beginPath();
     for (let i = 0; i < 18; i++) {
       const a = (i * Math.PI * 2) / 18;
-      ctx.beginPath();
       ctx.moveTo(Math.cos(a) * (wheelR - 3.5), Math.sin(a) * (wheelR - 3.5));
       ctx.lineTo(Math.cos(a) * (wheelR - 0.5), Math.sin(a) * (wheelR - 0.5));
-      ctx.stroke();
     }
+    ctx.stroke();
 
-    // CNC Anodized Cobalt/Steel Rim (subtle nod to 65mm blue wheel STEP without cartoon saturation)
     ctx.fillStyle = '#1D4ED8';
     ctx.beginPath();
     ctx.arc(0, 0, wheelR * 0.72, 0, Math.PI * 2);
     ctx.fill();
-
     ctx.fillStyle = '#09090B';
     ctx.beginPath();
     ctx.arc(0, 0, wheelR * 0.58, 0, Math.PI * 2);
     ctx.fill();
 
-    // 5 CNC Spokes
     ctx.strokeStyle = '#60A5FA';
     ctx.lineWidth = 3;
+    ctx.beginPath();
     for (let i = 0; i < 5; i++) {
       const a = (i * Math.PI * 2) / 5;
-      ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(Math.cos(a) * wheelR * 0.63, Math.sin(a) * wheelR * 0.63);
-      ctx.stroke();
     }
+    ctx.stroke();
 
-    // Machined Brass Hex Hub + Center Shaft
     ctx.fillStyle = '#D4AF37';
     ctx.beginPath();
     ctx.arc(0, 0, wheelR * 0.21, 0, Math.PI * 2);
@@ -485,10 +473,8 @@ export class RobotCanvasRenderer {
     ctx.beginPath();
     ctx.arc(0, 0, wheelR * 0.08, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    ctx.restore(); // end wheel
-
-    // Ground Drive Force Vector
     if (this.showVectors && Math.abs(tel.pwmCmd) > 0.04 && !tel.fallen) {
       const len = tel.pwmCmd * 74;
       const sgn = Math.sign(len);
@@ -506,16 +492,8 @@ export class RobotCanvasRenderer {
       ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
 
-    ctx.restore(); // end axle translate
-
-    // Subtle top-right drag hint (clear of floating bottom dock)
-    ctx.font = '500 9.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#52525B';
-    ctx.textAlign = 'left';
-    ctx.fillText('DRAG CHASSIS · [A/D] DRIVE · [R] RESET', 16, h - 54);
-
-    // Fallen Alert Banner
     if (tel.fallen) {
       ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
       ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
@@ -530,7 +508,5 @@ export class RobotCanvasRenderer {
       ctx.fillText('STABILITY LOST — PRESS [R] TO RECOVER', w * 0.5, 36);
       ctx.textAlign = 'left';
     }
-
-    ctx.restore();
   }
 }
